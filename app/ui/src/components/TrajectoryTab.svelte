@@ -1,13 +1,15 @@
 <script lang="ts">
-  import type { IncidentDetail } from '../lib/types';
+  import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-svelte';
+  import type { AdapterConfig, IncidentDetail } from '../lib/types';
   import { formatBST, formatNum } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
 
   interface Props {
     incident: IncidentDetail;
+    adapters?: AdapterConfig;
   }
 
-  let { incident }: Props = $props();
+  let { incident, adapters }: Props = $props();
 
   const steps = $derived(incident.trajectory ?? []);
   const budget = $derived(
@@ -28,6 +30,9 @@
   const allVerdicts = $derived(steps.flatMap((s) => s.guardrail_verdicts ?? []));
   const blockedVerdicts = $derived(allVerdicts.filter((v) => !v.passed));
   const passedVerdicts = $derived(allVerdicts.filter((v) => v.passed));
+  const llmFallback = $derived(
+    adapters?.reasoning === 'llm' && steps.length > 0 && budget.tokens_used === 0
+  );
 
   function pct(used: number, max: number): number {
     if (!max) return 0;
@@ -52,6 +57,19 @@
 </script>
 
 <div class="space-y-4">
+  {#if llmFallback}
+    <div
+      class="flex items-center gap-2.5 rounded-xl border border-amber-400/45 bg-amber-400/10 px-4 py-3 text-xs text-amber-200"
+      role="status"
+    >
+      <AlertTriangle class="h-4 w-4 shrink-0 text-amber-300" />
+      <span>
+        <strong>LLM unavailable → rules fallback:</strong> reasoning adapter is set to
+        <span class="font-mono">{adapters?.llm_model || 'llm'}</span>, but 0 tokens were consumed for this incident (deterministic rules ran instead).
+      </span>
+    </div>
+  {/if}
+
   <!-- Budget Consumption Bars -->
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
     {#each [
@@ -61,9 +79,9 @@
       { label: 'Identical Plans (Loop)', used: budget.identical_plans_used, max: budget.identical_plans_max },
     ] as b (b.label)}
       {@const p = pct(b.used, b.max)}
-      <div class="surface-card rounded-2xl p-4">
-        <div class="flex items-center justify-between text-[11px]">
-          <span class="font-medium text-stone-400">{b.label}</span>
+      <div class="surface-card rounded-xl p-4">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-stone-300">{b.label}</span>
           <span class="font-mono font-bold {p >= 90 ? 'text-red-400' : 'text-stone-100'}">
             {formatNum(b.used)} / {formatNum(b.max)}
           </span>
@@ -76,42 +94,43 @@
   </div>
 
   <!-- Guardrail Summary Strip -->
-  <div class="surface-card flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs">
-    <div class="flex items-center gap-2">
-      <span class="font-display font-bold tracking-wider text-stone-200 uppercase">Code-Enforced Guardrails</span>
+  <div class="surface-card flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-xs">
+    <div class="flex flex-wrap items-center gap-2">
+      <ShieldCheck class="h-4 w-4 text-emerald-300" />
+      <span class="font-display text-sm font-bold text-stone-100">Code-Enforced Guardrails</span>
       <ProvenanceBadge label="implemented" />
-      <span class="font-mono text-[11px] text-stone-500">(Output · Tool · Policy · Budget · Injection)</span>
+      <span class="text-xs text-stone-400">Output · Tool · Policy · Budget · Injection</span>
     </div>
-    <div class="flex items-center gap-2 font-mono text-[11px]">
-      <span class="rounded-md border border-emerald-400/40 bg-emerald-400/15 px-2 py-0.5 text-emerald-300">
-        {passedVerdicts.length} PASS
+    <div class="flex items-center gap-2 font-mono text-xs">
+      <span class="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-400/15 px-2 py-0.5 text-emerald-300">
+        <CheckCircle2 class="h-3.5 w-3.5" /> {passedVerdicts.length} PASS
       </span>
       <span
-        class="rounded-md border px-2 py-0.5 {blockedVerdicts.length > 0
+        class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 {blockedVerdicts.length > 0
           ? 'border-red-500/50 bg-red-500/20 font-bold text-red-300'
-          : 'border-white/10 bg-[#060908] text-stone-400'}"
+          : 'border-white/10 bg-[#060908] text-stone-300'}"
       >
-        {blockedVerdicts.length} BLOCKED / HALTED
+        <ShieldAlert class="h-3.5 w-3.5" /> {blockedVerdicts.length} BLOCKED
       </span>
     </div>
   </div>
 
   <!-- Step-by-Step Bounded Trajectory -->
   {#if steps.length === 0}
-    <div class="surface-card rounded-2xl border-dashed p-6 text-center text-xs text-stone-400">
-      No agent trajectory steps recorded for this incident. Run Scenario <span class="font-mono text-emerald-300">R</span> (or switch Reasoning adapter to <span class="font-mono text-red-300">fault</span>) to inspect live guardrail interception.
+    <div class="surface-card rounded-xl border-dashed p-6 text-center text-sm text-stone-400">
+      No agent trajectory steps recorded for this incident. Run Scenario <span class="font-mono text-emerald-300">R</span> to inspect guardrail interception.
     </div>
   {:else}
     <div class="space-y-2.5">
       {#each steps as step (step.step)}
         {@const hasBlock = step.guardrail_verdicts.some((v) => !v.passed)}
         <div
-          class="rounded-2xl border p-4 transition {hasBlock
+          class="rounded-xl border p-4 transition-colors duration-200 {hasBlock
             ? 'border-red-500/50 bg-red-950/20'
             : 'surface-card'}"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="flex h-6 w-6 items-center justify-center rounded-full border font-mono text-[11px] font-bold {hasBlock
                 ? 'border-red-500/60 bg-red-500/20 text-red-300'
                 : 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'}">
@@ -119,31 +138,31 @@
               </span>
               <span class="font-mono text-xs font-bold text-stone-100">{step.tool}</span>
               {#if step.stage}
-                <span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
+                <span class="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-stone-300">
                   {step.stage}
                 </span>
               {/if}
               {#if step.model}
-                <span class="rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                <span class="rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">
                   model: {step.model}
                 </span>
               {/if}
               {#if step.fault_code}
-                <span class="rounded-md border border-red-500/50 bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300">
+                <span class="rounded-md border border-red-500/50 bg-red-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-red-300">
                   FAULT: {step.fault_code}
                 </span>
               {/if}
             </div>
-            <div class="flex flex-wrap items-center gap-2 font-mono text-[10px] text-stone-300">
+            <div class="flex flex-wrap items-center gap-2 font-mono text-[11px] text-stone-300">
               {#if step.prompt_tokens != null || step.completion_tokens != null}
-                <span class="rounded-md border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-sky-200">
-                  tok: {formatNum(step.prompt_tokens ?? 0)}p + {formatNum(step.completion_tokens ?? 0)}c = {formatNum(step.tokens_used ?? ((step.prompt_tokens ?? 0) + (step.completion_tokens ?? 0)))}
+                <span class="rounded-md border border-sky-400/30 bg-sky-400/10 px-2 py-0.5 text-sky-200">
+                  {formatNum(step.prompt_tokens ?? 0)}p + {formatNum(step.completion_tokens ?? 0)}c = {formatNum(step.tokens_used ?? ((step.prompt_tokens ?? 0) + (step.completion_tokens ?? 0)))} tok
                 </span>
               {:else if step.tokens_used != null && step.tokens_used > 0}
-                <span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-stone-200">{formatNum(step.tokens_used)} tok</span>
+                <span class="rounded-md bg-white/[0.06] px-2 py-0.5 text-stone-200">{formatNum(step.tokens_used)} tok</span>
               {/if}
               {#if step.duration_ms != null}
-                <span class="rounded-md border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-emerald-300">
+                <span class="rounded-md border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-emerald-300">
                   {step.duration_ms.toFixed(0)}ms
                 </span>
               {/if}
@@ -167,7 +186,7 @@
                     <span class="opacity-80">({v.code})</span>
                   {/if}
                   {#if v.reason}
-                    <span class="font-sans text-[11px] opacity-90">— {v.reason}</span>
+                    <span class="font-sans text-xs opacity-95">— {v.reason}</span>
                   {/if}
                 </div>
               {/each}
@@ -178,14 +197,14 @@
             <div class="mt-2.5 grid grid-cols-1 gap-2 lg:grid-cols-2">
               {#if step.args}
                 <div class="surface-inset rounded-xl p-2.5">
-                  <div class="mb-1 font-mono text-[9px] font-semibold tracking-wider text-stone-500 uppercase">Arguments</div>
-                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-emerald-200/90">{formatJson(step.args)}</pre>
+                  <div class="mb-1 text-[11px] font-medium text-stone-400">Arguments</div>
+                  <pre class="max-h-32 overflow-auto font-mono text-xs text-emerald-200/90">{formatJson(step.args)}</pre>
                 </div>
               {/if}
               {#if step.result !== undefined}
                 <div class="surface-inset rounded-xl p-2.5">
-                  <div class="mb-1 font-mono text-[9px] font-semibold tracking-wider text-stone-500 uppercase">Result</div>
-                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-stone-300">{formatJson(step.result)}</pre>
+                  <div class="mb-1 text-[11px] font-medium text-stone-400">Result</div>
+                  <pre class="max-h-32 overflow-auto font-mono text-xs text-stone-200">{formatJson(step.result)}</pre>
                 </div>
               {/if}
             </div>

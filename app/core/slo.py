@@ -404,6 +404,7 @@ class SloEngine:
                     short_error_rate=round(uv_error_rate, 6),
                     firing=firing,
                     action=tier_cfg.action,
+                    window_eligible=window_eligible,
                 )
             )
 
@@ -611,8 +612,10 @@ class SloEngine:
             l_br = l_er / budget_fraction if budget_fraction > 0 else 0.0
             s_br = s_er / budget_fraction if budget_fraction > 0 else 0.0
 
+            available_minutes = num_points / max(1, points_per_min)
+            window_eligible = available_minutes >= short_min
             low_traffic = s_tot < config.min_requests_for_page
-            firing = (not low_traffic) and (l_br >= tier_cfg.factor) and (s_br >= tier_cfg.factor)
+            firing = (not low_traffic) and window_eligible and (l_br >= tier_cfg.factor) and (s_br >= tier_cfg.factor)
             if firing and (highest_firing_tier is None or tier_cfg.tier < highest_firing_tier):
                 highest_firing_tier = tier_cfg.tier
 
@@ -628,6 +631,7 @@ class SloEngine:
                     short_error_rate=round(s_er, 6),
                     firing=firing,
                     action=tier_cfg.action,
+                    window_eligible=window_eligible,
                 )
             )
 

@@ -287,3 +287,66 @@ def test_event_replay_transactional_outbox_worker_and_observability_endpoints(tm
     }
     burn_alert = next(a for a in alerts if a["id"] == "slo_burn_threshold_crossed")
     assert burn_alert["firing"] is True
+
+
+def _approve_and_execute(client: TestClient, inc: dict) -> Tuple[dict, dict]:
+    plan = inc["plans"][0]
+    action = plan["actions"][0]
+    client.post(
+        f"/incidents/{inc['id']}/approvals",
+        json={"decision": "approve", "plan_id": plan["id"], "action_id": action["id"]},
+        headers=SRE_HEADERS,
+    )
+    resp = client.post(
+        f"/incidents/{inc['id']}/actions",
+        json={"plan_id": plan["id"], "action_id": action["id"], "idempotency_key": action["idempotency_key"]},
+        headers=SRE_HEADERS,
+    )
+    assert resp.status_code == 200, resp.text
+    return plan, action
+
+
+def test_r12_scenario_m_auto_verification_cause_removed_symptom_persists(tmp_path: Path) -> None:
+    """R12 / Scenario M: verification is measured by the R8 evaluator, not asserted by the operator."""
+    client, _ = _make_client(tmp_path)
+    inc = client.post("/scenarios/M/run", params={"dataset": "advanced"}, headers=SRE_HEADERS).json()["incident"]
+    _approve_and_execute(client, inc)
+
+    ver = client.post(f"/incidents/{inc['id']}/verification", json={"auto": True}, headers=SRE_HEADERS)
+    assert ver.status_code == 200, ver.text
+    body = ver.json()
+    assert body["cause_removed"] is True
+    assert body["symptom_resolved"] is False
+    assert body["post_burn_rate"] > 1.0
+
+    # Re-checking must not stack a second held step (no loop)
+    client.post(f"/incidents/{inc['id']}/verification", json={"auto": True}, headers=SRE_HEADERS)
+    after = client.get(f"/incidents/{inc['id']}").json()
+    held = [a for p in after["plans"] for a in p["actions"] if a["ladder_level"] == "circuit_break"]
+    assert len(held) == 1 and held[0]["requires_approval"] is True and not held[0]["executed"]
+    assert sum(1 for p in after["plans"] for a in p["actions"] if a["action"] == "open_revert_pr") == 1
+    assert after["status"] == "AWAITING_APPROVAL"
+
+
+def test_r12_auto_verification_reports_cause_still_present(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    inc = client.post("/scenarios/I/run", params={"dataset": "advanced"}, headers=SRE_HEADERS).json()["incident"]
+    _approve_and_execute(client, inc)
+    body = client.post(f"/incidents/{inc['id']}/verification", json={"auto": True}, headers=SRE_HEADERS).json()
+    assert body["cause_removed"] is False
+    assert body["verified"] is False
+
+
+def test_scenario_h_failed_action_replays_instead_of_rerunning(tmp_path: Path) -> None:
+    """Scenario H: a failed remediation escalates once; the same key replays the failure."""
+    client, container = _make_client(tmp_path)
+    inc = client.post("/scenarios/H/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    plan, action = _approve_and_execute(client, inc)
+    again = client.post(
+        f"/incidents/{inc['id']}/actions",
+        json={"plan_id": plan["id"], "action_id": action["id"], "idempotency_key": action["idempotency_key"]},
+        headers=SRE_HEADERS,
+    ).json()
+    assert again["replayed"] is True and again["succeeded"] is False
+    events = [e["event_type"] for e in client.get(f"/history/{inc['id']}").json()["events"]]
+    assert events.count("incident_escalated") == 1

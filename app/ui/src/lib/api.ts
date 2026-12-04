@@ -153,6 +153,7 @@ function normalizeBurnWindows(raw: unknown): BurnRateWindow[] {
       exhaustion_window: String(w.exhaustion_window ?? w.budget_exhaustion ?? ['~2d', '~5d', '~10d', '~30d'][idx] ?? ''),
       severity: String(w.action ?? w.severity ?? (threshold >= 6 ? 'page' : threshold >= 3 ? 'ticket' : 'log')),
       firing: Boolean(w.firing ?? w.breached ?? burnRate >= threshold),
+      window_eligible: w.window_eligible !== undefined ? Boolean(w.window_eligible) : true,
     };
   });
 }
@@ -286,13 +287,16 @@ function normalizeSafetyGates(raw: unknown): SafetyGateCheck[] {
           ? g.ok
           : g.status === 'pass' || g.verdict === 'pass'
     );
+    const isPending = !passed && (g.status === 'pending' || g.severity === 'warn');
     return {
       gate: String(g.gate ?? g.name ?? g.id ?? `gate_${idx}`),
       label: String(g.label ?? g.gate ?? g.name ?? `Gate ${idx + 1}`),
       passed,
-      blocked: !passed,
-      severity: passed ? 'pass' : g.severity === 'warn' ? 'warn' : 'block',
+      blocked: !passed && !isPending,
+      status: passed ? 'pass' : isPending ? 'pending' : 'block',
+      severity: passed ? 'pass' : isPending ? 'warn' : 'block',
       reason: String(g.reason ?? g.message ?? (passed ? 'Check passed' : 'Blocked by safety policy')),
+      error_code: g.error_code ? String(g.error_code) : null,
     };
   });
 }
@@ -1170,6 +1174,8 @@ export const api = {
 
     return {
       total_incidents: total,
+      attributed_count: attributed,
+      confirmed_attribution_count: confirmed,
       attribution_precision:
         res.attribution_precision != null
           ? toPctVal(res.attribution_precision, fallbackPrecision)
@@ -1245,7 +1251,7 @@ export const api = {
       severity: String(a.severity ?? 'warning'),
       status: String(a.status ?? (a.firing ? 'firing' : 'ok')),
       metric: a.metric ? String(a.metric) : undefined,
-      current_value: a.current_value as string | number | undefined,
+      current_value: (a.current_value ?? a.value) as string | number | undefined,
       threshold: a.threshold as string | number | undefined,
       description: String(a.description ?? a.summary ?? ''),
       fired_at: a.fired_at ? String(a.fired_at) : null,

@@ -40,7 +40,12 @@ from app.core.models import (
     VerificationResult,
 )
 from app.core.ports import AuditStorePort, ClockPort, NotificationPort, RemediationPort
-from app.core.safety import SafetyGateContext, build_safety_gate_chain, compute_plan_hash
+from app.core.safety import (
+    SafetyGateContext,
+    build_safety_gate_chain,
+    compute_plan_hash,
+    evaluate_safety_gate_chain,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -452,6 +457,9 @@ class IncidentLifecycleManager:
         actor: str,
         actions: List[Dict[str, Any]],
         rationale: str = "",
+        changes: Sequence[ChangeRecord] = (),
+        controllers: Sequence[ControllerInfo] = (),
+        sync_windows: Sequence[SyncWindow] = (),
     ) -> RecoveryPlan:
         if not actor or not actions:
             raise DomainError(
@@ -527,6 +535,21 @@ class IncidentLifecycleManager:
             rationale=rationale,
             plan_hash=compute_plan_hash(built_actions),
         )
+        if built_actions:
+            preview_ctx = SafetyGateContext(
+                incident=inc,
+                action=built_actions[0],
+                actor=actor,
+                now_iso=self._clock.now_iso(),
+                safety_config=self._safety_config,
+                agent_config=self._agent_config,
+                changes=changes,
+                controllers=controllers,
+                sync_windows=sync_windows,
+                role="operator",
+                dry_run=False,
+            )
+            plan.safety_gates = evaluate_safety_gate_chain(preview_ctx)
         inc.plans.append(plan)
 
         if inc.status in (IncidentStatus.ATTRIBUTED, IncidentStatus.NEEDS_REVIEW, IncidentStatus.ESCALATED, IncidentStatus.VERIFYING):
@@ -690,6 +713,24 @@ class IncidentLifecycleManager:
                     act.approved_by = actor
                     act.approved_at = now_iso
 
+            if plan.safety_gates:
+                updated_gates: List[Dict[str, Any]] = []
+                for g in plan.safety_gates:
+                    if g.get("gate") == "approval":
+                        updated_gates.append(
+                            {
+                                **g,
+                                "passed": True,
+                                "status": "pass",
+                                "severity": "pass",
+                                "reason": f"Approved by {actor}",
+                                "error_code": None,
+                            }
+                        )
+                    else:
+                        updated_gates.append(g)
+                plan.safety_gates = updated_gates
+
             self.record_audit(
                 inc,
                 AuditEventType.APPROVAL_GRANTED,
@@ -840,6 +881,7 @@ class IncidentLifecycleManager:
             role=role,
             dry_run=dry_run,
         )
+        plan.safety_gates = evaluate_safety_gate_chain(gate_ctx)
         verdict = self._safety_gate.handle(gate_ctx)
         inc.guardrail_verdicts.append(verdict)
 
@@ -929,7 +971,15 @@ class IncidentLifecycleManager:
                     entity_id=inc.id,
                 )
             elif not result.succeeded:
-                # Remediation failed (Scenario H) -> no infinite retry, escalate with full evidence bundle
+                # Remediation failed (Scenario H) -> no infinite retry, escalate with full evidence bundle.
+                # The failed outcome is bound to its idempotency key, so resubmitting the same key
+                # replays the failure instead of running the side effect again.
+                inc.executed_idempotency_keys[idempotency_key] = {
+                    "succeeded": False,
+                    "message": result.message,
+                    "pr_url": result.pr_url,
+                    "commit_sha": result.commit_sha,
+                }
                 validate_transition(inc.status, IncidentStatus.ESCALATED)
                 inc.status = IncidentStatus.ESCALATED
                 self.record_audit(

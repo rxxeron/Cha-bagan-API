@@ -424,3 +424,38 @@ def test_built_svelte_ui_served_at_root(tmp_path: Path) -> None:
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("content-type", "")
     assert "<!doctype html>" in resp.text.lower() or "<html" in resp.text.lower()
+
+
+def test_burn_tier_window_eligibility_and_pre_evaluated_safety_gates(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    resp = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS)
+    assert resp.status_code == 200
+    inc = resp.json()["incident"]
+
+    tiers = inc["slo_evaluation"]["burn_rate_tiers"]
+    assert len(tiers) == 4
+    # On 5-minute Part I fixture, only Tier 1 (1h/5m) has an eligible short window
+    assert tiers[0]["window_eligible"] is True
+    assert tiers[0]["firing"] is True
+    for t in tiers[1:]:
+        assert t["window_eligible"] is False
+        assert t["firing"] is False
+
+    # Plan creation pre-evaluates all 8 safety gates
+    plan = inc["plans"][-1]
+    assert len(plan["safety_gates"]) == 8
+    gate_ids = [g["gate"] for g in plan["safety_gates"]]
+    assert gate_ids == [
+        "human_recency",
+        "emergency",
+        "self_heal",
+        "sync_window",
+        "idempotency",
+        "blast_radius",
+        "autonomy",
+        "approval",
+    ]
+    # Automated detection should be attributed to agent, not human operator
+    hist = client.get(f"/history/{inc['id']}").json()["events"]
+    detected_ev = next(e for e in hist if e["event_type"] == "incident_detected")
+    assert detected_ev["actor"] == "auto-agent"

@@ -278,6 +278,18 @@ class ApprovalPolicy:
     on_timeout: str = "escalate"  # never auto-approve
 
 
+@dataclass(frozen=True)
+class VerificationPolicy:
+    """R12: automatic verification over a hold period using the R8 counter evaluator."""
+
+    hold_minutes: int = 15
+    symptom_max_burn_rate: float = 1.0
+    # mechanism -> list of {metric: <name>, labels: {k: v}} whose growth means the cause is still present
+    cause_signals: Dict[str, Tuple[Dict[str, Any], ...]] = dc_field(default_factory=dict)
+    symptom_persists_action: str = "load_shed_retries"
+    symptom_persists_ladder_level: str = "circuit_break"
+
+
 @dataclass
 class AgentConfig:
     reasoning_adapter: str = "rules"
@@ -303,6 +315,7 @@ class AgentConfig:
     budgets: AgentBudgets = dc_field(default_factory=AgentBudgets)
     approvals: ApprovalPolicy = dc_field(default_factory=ApprovalPolicy)
     prompt_injection_patterns: Dict[str, str] = dc_field(default_factory=dict)
+    verification: VerificationPolicy = dc_field(default_factory=VerificationPolicy)
 
     def effective_autonomy(self, action_name: str) -> AutonomyLevel:
         if self.kill_switch:
@@ -447,6 +460,7 @@ class BurnRateResult:
     short_error_rate: float
     firing: bool
     action: str = "page"
+    window_eligible: bool = True
 
 
 @dataclass
@@ -587,6 +601,7 @@ class RecoveryPlan:
     edit_notes: List[str] = dc_field(default_factory=list)
     plan_hash: str = ""
     provenance: str = Provenance.PROPOSED.value
+    safety_gates: List[Dict[str, Any]] = dc_field(default_factory=list)
 
 
 @dataclass(frozen=True)

@@ -1,16 +1,29 @@
 @import "tailwindcss";
 
+@theme {
+  --color-canvas: #060908;
+  --color-surface: #0b100e;
+  --color-elevated: #111815;
+  --color-sev-critical: #f87171;
+  --color-needs-human: #fbbf24;
+  --color-ok: #34d399;
+  --color-info: #38bdf8;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
     --bg-canvas: #060908;
     --bg-surface: #0b100e;
     --bg-elevated: #111815;
-    --border-hairline: rgba(255, 255, 255, 0.075);
+    --border-hairline: rgba(255, 255, 255, 0.085);
     --accent-jade: #34d399;
     --accent-amber: #fbbf24;
     --accent-crimson: #f87171;
+    --accent-info: #38bdf8;
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
   }
 
   h1, h2, .font-display {
@@ -30,10 +43,23 @@
     margin: 0;
     background-color: var(--bg-canvas);
     background-image:
-      radial-gradient(1100px 500px at 50% -10%, rgba(16, 185, 129, 0.065), transparent 65%),
-      radial-gradient(700px 400px at 90% 100%, rgba(245, 158, 11, 0.035), transparent 70%);
+      radial-gradient(1100px 500px at 50% -10%, rgba(16, 185, 129, 0.055), transparent 65%),
+      radial-gradient(700px 400px at 90% 100%, rgba(245, 158, 11, 0.03), transparent 70%);
     color: #f0f4f1;
     overflow-x: hidden;
+  }
+
+  button, a, [role="button"], select, summary {
+    cursor: pointer;
+  }
+
+  button:disabled, input:disabled, select:disabled {
+    cursor: not-allowed;
+  }
+
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent-jade);
+    outline-offset: 2px;
   }
 }
 
@@ -43,16 +69,16 @@
 
 /* Signature Cha-Bagan architectural surface with subtle top specular hairline */
 .surface-card {
-  background: linear-gradient(180deg, rgba(19, 27, 23, 0.92) 0%, rgba(11, 16, 14, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.075);
+  background: linear-gradient(180deg, rgba(19, 27, 23, 0.94) 0%, rgba(11, 16, 14, 0.97) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.05),
     0 12px 32px -12px rgba(0, 0, 0, 0.6);
 }
 
 .surface-inset {
-  background: rgba(6, 9, 8, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(6, 9, 8, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.075);
 }
 
 @keyframes meshPulse {
@@ -69,6 +95,28 @@
 .animate-mesh-flow {
   stroke-dasharray: 4 4;
   animation: meshPulse 2.4s linear infinite;
+}
+
+@keyframes rowFlash {
+  0% {
+    box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.75);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  }
+}
+
+.animate-row-flash {
+  animation: rowFlash 1.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Sleek dark obsidian scrollbars */
