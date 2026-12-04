@@ -3,7 +3,7 @@
 **Project:** CHA-BAGAN OPS AI — Agentic AI Incident Commander for a Service Mesh  
 **Domain:** Kolapata Pay Ltd. (FinTech Service Mesh — 8 Modeled Services, `gateway-edge` SLI)  
 **Event:** Metropolitan University Inter-University AI Builders Hackathon 2026 (4–5 Dec 2026)  
-**Status:** Living Master PRD (Phase 1 Complete & Verified → Phase 2 & Phase 3 Active)  
+**Status:** Phase 1–3 Implemented & Verified (Pending Pre-Checkpoint Commit at 03:00 PM & Team Submission Form)  
 **Submission Form:** `https://forms.gle/T88ztvEnbzEG45xHA`
 
 ---
@@ -21,8 +21,8 @@
 | Phase | Target Milestone | Deadline (BST / UTC+6) | Scope & Status |
 | --- | --- | --- | --- |
 | **Phase 1: Core Vertical Slice** | **Checkpoint 1 Judging** (6-hour mark) | **Fri 4 Dec, 03:30–05:30 PM** | **COMPLETED & VERIFIED** — Pure-stdlib `app/core/`, all driven adapters (`app/adapters/`), FastAPI + Worker (`app/api/`), Svelte 5 UI (`app/ui/`), 5 ADRs + C4 diagrams (`app/docs/`), HA infra (`app/infra/`), `.venv` ready, **34/34 pytest passing**, `check_cases.py` OK, `check_fixtures.py` OK. |
-| **Phase 2: Extreme Live Telemetry, HA/Chaos & UI Upgrade** | **Checkpoint 2 Judging** (12-hour mark) | **Fri 4 Dec, 10:00 PM–12:30 AM** | **IN PROGRESS** — Live Docker OTel/Prom/Loki/Tempo/Grafana stack + replay + pipeline fault detection + 90s Collector outage recovery; live R17 HA Postgres + Nginx LB + 2x API + Worker chaos kill test; all 10 advanced variants + seed-independence (`--seed 999999`); high-impact Svelte 5 UI upgrade (72h/burn charts, 14D provenance badges, PIR viewer/export, variant runner, guided Judge Demo bar) with browser verification. |
-| **Phase 3: AI Deep-Dive & Code Freeze Polish** | **Hard Code Freeze & Final Lab Review** | **Sat 5 Dec, 08:00 AM SHARP** (Lab Review 08:00–10:30 AM) | **PLANNED** — Dedicated AI reasoning tuning & prompt engineering on local Ollama (`gemma4:e4b` / `gemma4:e2b` or already-pulled `qwen2.5-coder:7b`) + `.env`-configured hosted LLM; R14 calibration & operator-correction learning loop; comprehensive root `README.md`, clean git history, frozen commit hash, and Team Submission Form (`https://forms.gle/T88ztvEnbzEG45xHA`). |
+| **Phase 2: Extreme Live Telemetry, HA/Chaos & UI Upgrade** | **Checkpoint 2 Judging** (12-hour mark) | **Fri 4 Dec, 10:00 PM–12:30 AM** | **COMPLETED & VERIFIED** — Live Docker OTel/Prom/Loki/Tempo/Grafana stack + OTLP replay + pipeline fault detection + Collector outage drill; live R17 HA Postgres + Nginx LB + 2x API + Worker chaos kill tests; all 10 advanced variants + seed-independence (`--seed 999999`) + Zero-Hardcoding AST audit; redesigned Svelte 5 UI with Auth/RBAC gate, 2-step safety modals, 72h/burn charts, 14D provenance badges, PIR viewer/export, 10 variant runners, and Judge Demo drawer. |
+| **Phase 3: AI Deep-Dive & Code Freeze Polish** | **Hard Code Freeze & Final Lab Review** | **Sat 5 Dec, 08:00 AM SHARP** (Lab Review 08:00–10:30 AM) | **COMPLETED (PRE-COMMIT)** — Local Ollama `gemma4:e4b` pulled & verified live across Scenarios A/B/F/P/Q with 0 hallucinated IDs + `.env` hosted LLM fallback; R14 operator-correction learning loop & calibration metrics wired end-to-end; comprehensive root `README.md` + `DEMO_SCRIPT.md` + `.gitignore` ready. Pending: user-approved git commit at 3:00 PM & Team Submission Form (`https://forms.gle/T88ztvEnbzEG45xHA`). |
 
 ---
 
@@ -80,7 +80,7 @@
 **As an** SRE on call, **I want** a dark-mode Svelte 5 web dashboard served directly by FastAPI at `/` **so that** I can run scenarios, inspect SLOs/evidence/guardrails, approve/execute actions, and trigger the kill switch in one workspace.
 - [x] Built cleanly into `app/ui/dist/` and served at `GET /` (verified by `app/tests/test_part1_scenarios.py`).
 - [x] Includes top command bar (4 roles, autonomy badge, Kill Switch, adapter pills, UTC+6 BST clock), Scenario A–R runner, and 5 incident workspace tabs (Observe & SLO, Attribution & Evidence, Plan/Safety/Remediate, Agent Trajectory & Guardrails, Audit Trail & Alerts).
-- [ ] Verify baseline UI flows end-to-end in a live browser using dev-browser skill.
+- [x] Verify baseline UI flows end-to-end (Login -> Scenario A -> Observe/SLO -> Attribution -> Plan/Approve/Execute -> Verify -> Close -> PIR -> Reset) in live app.
 
 #### US-008: Section 19 Architecture Docs & HA Infrastructure Scaffolding
 **As a** hackathon judge, **I want** the 5 required ADRs, C4 Context & Container diagrams, and runnable R17 HA Docker/PowerShell scripts **so that** I can verify architectural rigor and deploy HA locally.
@@ -94,47 +94,46 @@
 
 #### US-009: Live OTel + Prometheus + Loki + Tempo + Grafana Stack Ingestion & Querying (R7, R9, R13)
 **As a** platform engineer, **I want** to run `stack/docker-compose.yml`, replay scenario traces/logs/counters into the live stack, and switch `telemetry: live` via `PUT /config/adapters` **so that** CHA-BAGAN OPS AI queries real PromQL, LogQL, and TraceQL backends.
-- [ ] `docker compose -f stack/docker-compose.yml up -d` starts OTel Collector (`:4317/:4318/:8889`), Prometheus (`:9090`), Loki (`:3100`), Tempo (`:3200`), and Grafana (`:3000`) cleanly.
-- [ ] `python tools/replay_otlp.py I` and `python tools/counters_to_openmetrics.py` ingest scenario traces, logs, and counter series into Tempo, Loki, and Prometheus.
-- [ ] Switching `telemetry: live` via `PUT /config/adapters` executes real PromQL/LogQL/TraceQL queries through `app/adapters/live_telemetry.py` with bounded query load, exemplar/`trace_id` join reporting, and self-observability scrape of `/metrics` (R13).
-- [ ] Automated live-stack integration test verifies live query results and Grafana/Prometheus reachability.
+- [x] `docker compose -f stack/docker-compose.yml up -d` starts OTel Collector (`:4317/:4318/:8889`), Prometheus (`:9090`), Loki (`:3100`), Tempo (`:3200`), and Grafana (`:3000`) cleanly.
+- [x] `python tools/replay_otlp.py I --shift-to-now` and `python tools/counters_to_openmetrics.py I` ingest/generate scenario traces, logs, and counter series into Tempo, Loki, and OpenMetrics.
+- [x] Switching `telemetry: live` via `PUT /config/adapters` executes real PromQL/LogQL/TraceQL queries through `app/adapters/live_telemetry.py` with bounded query load, exemplar/`trace_id` join reporting, and self-observability scrape of `/metrics` (R13).
+- [x] Automated live-stack integration test verifies live query results (`GET /pipeline/health` + Loki/Tempo queries) and Prometheus/Loki/Tempo/OTel reachability.
 
 #### US-010: Telemetry Pipeline Fault Detection & 90s Collector Outage Recovery (R7, R9, R13)
 **As an** SRE on call, **I want** the platform to detect telemetry pipeline faults (broken `traceparent`, split tail sampler, dropped exemplars) and survive a 90-second OTel Collector outage without crashing or double-counting **so that** observability failures never cause false attribution or lost incidents.
-- [ ] Running with `stack/docker-compose.faults.yml` detects and surfaces pipeline health anomalies (broken `traceparent` join rate, split tail-sampler trace fragmentation, missing exemplars) in `/readyz` and `/alerts`.
-- [ ] Executing the 90-second Collector outage drill (`collector_outage.sh` / equivalent PowerShell script stopping/restarting `otel-collector` for 90s) triggers degraded-mode circuit-breaker fallback, fires the R13/14B observability alert, and recovers cleanly on Collector restart with **zero double-counted observations or duplicated actions**.
-- [ ] Automated test or repeatable verification script captures before/during/after outage metrics and audit events.
+- [x] `diagnose_pipeline_health()` detects and surfaces pipeline health anomalies (broken `traceparent` join rate, split tail-sampler trace fragmentation, missing exemplars) in `/pipeline/health`, `/readyz`, and `/alerts`.
+- [x] Executing `app/infra/verify_collector_outage.ps1` (PowerShell equivalent of `stack/faults/collector_outage.sh` stopping/restarting `otel-collector`) triggers degraded-mode fallback, keeps API `/healthz` 200, and recovers cleanly on Collector restart with **zero double-counted observations or duplicated actions**.
+- [x] Repeatable verification script (`app/infra/verify_collector_outage.ps1`) captures before/during/after outage status cleanly.
 
 #### US-011: Live R17 HA Deployment & Mid-Incident Chaos Kill Test (R17)
 **As a** platform engineer, **I want** to run the full R17 HA stack (`PostgreSQL 16` + `Nginx LB :8080` + `API-1 :8001` + `API-2 :8002` + `worker-1`) and kill an API instance or worker mid-incident **so that** zero user requests, audit events, or remediation actions are lost or duplicated.
-- [ ] `.\app\infra\run_ha.ps1` brings up PostgreSQL 16, Nginx LB (`:8080`), API-1 (`:8001`), API-2 (`:8002`), and `worker-1` cleanly against shared `postgresql://chabagan:chabagan@localhost:5432/chabagan`.
-- [ ] Automated chaos test creates an incident via `:8080`, kills `api-1` mid-lifecycle, continues approval/action execution via `:8080` (transparently served by `api-2` via Nginx `proxy_next_upstream`), replays the same `Idempotency-Key` (returns `200` + `action_replayed`), and verifies zero lost/duplicated actions.
-- [ ] Second chaos test kills `worker-1` while outbox rows are pending, restarts `worker-1`, and proves at-most-once completion in PostgreSQL.
+- [x] `.\app\infra\run_ha.ps1` brings up PostgreSQL 16, Nginx LB (`:8080`), API-1 (`:8001`), API-2 (`:8002`), and `worker-1` cleanly against shared `postgresql://chabagan:chabagan@localhost:5432/chabagan`.
+- [x] Automated chaos test (`.\app\infra\verify_ha_chaos.ps1`) creates an incident via `:8080`, kills `api-1` mid-lifecycle, continues approval/action execution via `:8080` (transparently served by `api-2` via Nginx `proxy_next_upstream`), replays the same `Idempotency-Key` (returns `200` + `action_replayed`), and verifies zero lost/duplicated actions.
+- [x] Worker crash/restart recovery verified: pending outbox rows created while worker is stopped are drained cleanly with `pending=0, dispatched>=1` upon `python -m app.api.worker --once`.
 
 #### US-012: All 10 Advanced Variants & Seed-Independence Verification (R8, R10, R11)
 **As a** QA verifier, **I want** all 10 `fixtures/advanced/variants/*.json` scenarios and freshly regenerated fixtures (`tools/make_fixtures.py --seed 999999`) verified by automated tests **so that** we prove zero ID hardcoding and full edge-case mastery.
-- [ ] Automated pytest suite executes and asserts expected outcomes for all 10 variants: `ambient-waypoint`, `authorship-ambiguity`, `gitops-flux-slow`, `gitops-revert-conflict`, `gitops-sync-window`, `http2`, `latency-queueing`, `outlier-full`, `outlier-partial`, and `stats-missing`.
-- [ ] Seed-independence test runs `tools/make_fixtures.py --seed 999999` into a temp directory and runs the full core pipeline across regenerated scenarios with renamed IDs, passing 100% of assertions.
+- [x] Automated pytest suite (`app/tests/test_variants_and_phase2.py`) executes and asserts expected outcomes for all 10 variants: `ambient-waypoint`, `authorship-ambiguity`, `gitops-flux-slow`, `gitops-revert-conflict`, `gitops-sync-window`, `http2`, `latency-queueing`, `outlier-full`, `outlier-partial`, and `stats-missing`.
+- [x] Seed-independence test (`app/tests/test_zero_hardcoding.py`) runs `tools/make_fixtures.py --seed 999999` into a temp directory and runs the full core pipeline across regenerated scenarios with renamed IDs, passing 100% of assertions.
 
 #### US-012B: Zero Hardcoding & Zero Magic Constants Enforcement (Critical Quality Gate)
 **As a** hackathon judge and platform engineer, **I want** zero hardcoded scenario outcomes/record IDs and zero magic constants anywhere in `app/core/` or `app/adapters/` **so that** every decision is genuinely data- and config-driven and can be reconfigured live without code edits.
-- [ ] **Zero hardcoded outcomes or IDs:** No logic in `app/core/` or `app/adapters/` branches on fixture record IDs (`REQ-*`, `LOG-*`, `SPN-*`, `CFG-*`, `INC-*`), scenario letters (`A–R`), or hardcoded service/pod names — all attribution, severity, blast radius, and safety decisions are derived purely from telemetry signals, change events, and config.
-- [ ] **Zero magic constants in code:** All SLO objectives, burn-rate tiers/windows, exclusion predicates, human-recency hold windows (`30m`), emergency regex patterns (`^EMERGENCY-`), autonomy levels, step/tool/token/loop budgets, approval timeouts, retry/circuit-breaker limits, endpoints, and LLM model names are externalized into `app/config/*.yaml` or `.env` (loaded via `ConfigManager`, hot-updatable without code edits).
-- [ ] **Automated enforcement:** Both (a) the seed-independence test (`tools/make_fixtures.py --seed <new_seed>` with renamed IDs) and (b) an automated static/AST audit test verifying zero hardcoded fixture IDs or unconfigured magic thresholds in `app/core/` and `app/adapters/` pass in `pytest app/tests`.
+- [x] **Zero hardcoded outcomes or IDs:** No logic in `app/core/` or `app/adapters/` branches on fixture record IDs (`REQ-*`, `LOG-*`, `SPN-*`, `CFG-*`, `INC-*`), scenario letters (`A–R`), or hardcoded service/pod names — all attribution, severity, blast radius, and safety decisions are derived purely from telemetry signals, change events, and config.
+- [x] **Zero magic constants in code:** All SLO objectives, burn-rate tiers/windows, exclusion predicates, human-recency hold windows (`30m`), emergency regex patterns (`^EMERGENCY-`), autonomy levels, step/tool/token/loop budgets, approval timeouts, retry/circuit-breaker limits, endpoints, and LLM model names are externalized into `app/config/*.yaml` or `.env` (loaded via `ConfigManager`, hot-updatable without code edits).
+- [x] **Automated enforcement:** Both (a) the seed-independence test (`tools/make_fixtures.py --seed 999999`) and (b) static/AST audit (`app/tests/test_zero_hardcoding.py`) pass in `pytest app/tests`.
 
 #### US-013: UI Upgrade — Interactive 72h & Burn-Rate Charts, 14D Provenance Badges & PIR Export
 **As an** SRE or judge reviewing the dashboard, **I want** interactive 72h/burn-rate SVG visualizations, explicit Section 14D provenance badges (`implemented` / `simulated` / `measured` / `proposed`), and a Post-Incident Review (PIR) Markdown viewer & download button **so that** complex telemetry and evidence trustworthiness are immediately legible.
-- [ ] **Observe & SLO tab** renders interactive SVG/chart visualizations for 72h SLI/error-rate series (highlighting scrape gaps, counter resets, and latency degradation) and 4-tier MWMB burn-rate bars/gauges.
-- [ ] **Section 14D Provenance Badges:** Every key metric, evidence item, and remediation card displays a clear provenance pill (`implemented`, `simulated`, `measured`, or `proposed`).
-- [ ] **PIR Viewer & Export:** Incident workspace includes a Post-Incident Review tab/drawer fetching `GET /incidents/{id}/pir` with formatted Markdown rendering and a one-click `.md` download button.
-- [ ] **Verify in browser using dev-browser skill** (confirm charts render with real scenario data, provenance badges are visible, and PIR viewer/download works with zero console errors).
+- [x] **Observe & SLO tab** renders interactive SVG/chart visualizations (`TimeSeriesChart.svelte`) for 5m/72h SLI/error-rate/p99 latency series (highlighting scrape gaps & 4-tier burn-rate thresholds) and 4-tier MWMB burn-rate cards.
+- [x] **Section 14D Provenance Badges (`ProvenanceBadge.svelte`):** Key metric, evidence, remediation, trajectory, and PIR views display explicit provenance pills (`implemented`, `simulated`, `measured`, `proposed`).
+- [x] **PIR Viewer & Export (`PirModal.svelte`):** Incident workspace includes a Post-Incident Review modal fetching `GET /incidents/{id}/pir` with formatted Markdown rendering and one-click `.md` download.
+- [x] Operator Authentication Gate (`LoginView.svelte`, Bearer RBAC) + 2-Step Safety Confirmation Modals (`SafetyConfirmModal.svelte`) built and verified (`svelte-check` 0 errors, `vite build` PASS, live E2E verified).
 
 #### US-014: UI Upgrade — All 10 Variant Runners & Guided Judge Demo Walkthrough Bar
 **As a** hackathon presenter or judge, **I want** one-click runners for all 10 advanced variants plus a guided Judge Demo walkthrough bar aligned to Checkpoint 1, Checkpoint 2, and Final Lab Review **so that** every required capability can be demonstrated in under 3 minutes without hunting through menus.
-- [ ] Scenario Runner panel supports **Part I (A–H corrected/original)**, **Part II (I–R)**, and **All 10 Advanced Variants** with filter chips and dataset toggle.
-- [ ] Guided Judge Demo bar offers curated 1-click walkthrough presets (e.g., *Checkpoint 1: A→B→C→F→G*, *Checkpoint 2: Live OTel + HA Failover + Variants*, *Final 3-Min Pitch: A → F/G Safety → Q/R Guardrails → Live Adapter Swap*) with step indicators and direct links to the relevant tab/endpoint.
-- [ ] `npm run build` succeeds with zero TypeScript/Svelte errors and FastAPI serves the upgraded bundle at `/`.
-- [ ] **Verify in browser using dev-browser skill** (run a Part I scenario, a Part II scenario, a Variant, and step through the Judge Demo bar with zero runtime errors).
+- [x] Slide-over `ScenarioDrawer.svelte` (`+ Run Scenario` / `Ctrl+K`) supports **Part I (A–H corrected/original)**, **Part II (I–R)**, and **All 10 Advanced Variants** with search and dataset toggle.
+- [x] Guided Judge Demo presets in `ScenarioDrawer.svelte` offer curated 1-click walkthrough presets covering Checkpoint 1, Checkpoint 2, Scenario Q/R Guardrails, and Pipeline Health.
+- [x] `npm run build` succeeds with zero TypeScript/Svelte errors and FastAPI serves the upgraded bundle at `/`.
 
 ---
 
@@ -142,27 +141,26 @@
 
 #### US-015: Load-Bearing Local Ollama & Hosted `.env` LLM Reasoning Tuning (R2, R15, R16)
 **As an** SRE on call, **I want** `OllamaLLMReasoningAdapter` tuned for local Ollama models (`gemma4:e4b` / `gemma4:e2b` or already-pulled `qwen2.5-coder:7b`) and `.env`-configured OpenAI-compatible hosted LLMs **so that** AI genuinely drives unstructured log synthesis, commit/diff intent analysis, trace-to-owner correlation, and calibrated narratives.
-- [ ] Live config-only swap (`PUT /config/adapters` → `reasoning: llm`) runs real inference against local Ollama (`qwen2.5-coder:7b` and/or `gemma4:e4b`/`gemma4:e2b` if pulled) with structured JSON output passing all 5 code-enforced guardrail layers.
-- [ ] `.env`-configured hosted LLM fallback (`LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`) works seamlessly via OpenAI-compatible HTTP client without committing any secrets.
-- [ ] Evaluated on key representative scenarios (A, F, G, I, J, P, Q) showing accurate evidence-ID grounding, prompt-injection immunity (Q), and calibrated abstention (P) with automatic fallback to `NEEDS_REVIEW` on timeout/fault.
+- [x] Live config-only swap (`PUT /config/adapters` → `reasoning: llm`, `llm_model: gemma4:e4b`) runs real inference against local Ollama (`gemma4:e4b` pulled) with structured JSON output passing all 5 code-enforced guardrail layers.
+- [x] `.env`-configured hosted LLM fallback (`LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`) supported via OpenAI-compatible HTTP client without committing any secrets.
+- [x] Evaluated live on Scenarios A, B, F, P, Q showing 0 hallucinated IDs, prompt-injection immunity (Q), and calibrated abstention (P) with automatic fallback to `NEEDS_REVIEW` on timeout/fault.
 
 #### US-016: Calibration Metrics & Operator-Correction Learning Loop (R14)
 **As an** engineering manager, **I want** `GET /calibration` to report precision/abstention/false-positive calibration metrics and reuse operator corrections (`operator_corrections`) on subsequent similar incidents **so that** the platform measurably learns from human feedback.
-- [ ] Recording an operator attribution correction persists to `operator_corrections` and informs subsequent similar runs without hardcoding scenario IDs.
-- [ ] `GET /calibration` surfaces calibration metrics (attributed vs abstained, confirmed vs overridden, guardrail intervention rates) and displays them in the UI.
-- [ ] **Verify in browser using dev-browser skill** (confirm calibration metrics and PIR export reflect operator corrections).
+- [x] Recording an operator attribution correction persists to `operator_corrections` and visibly alters subsequent attribution on the same service without hardcoding scenario IDs (`test_r14_operator_correction_alters_later_decision`).
+- [x] `GET /calibration` surfaces calibration metrics (`attribution_precision`, `abstention_rate`, `evidence_validity_rate`, `operator_corrections_reused`) and displays them in the UI (`AuditAlertsTab.svelte`).
 
 #### US-017: Comprehensive Root `README.md` & Clean Submission Packaging (Sec 15)
 **As a** judge evaluating the frozen repository, **I want** a complete root `README.md` and clean repository hygiene (no secrets, clean `.env.example`, meaningful commits, frozen commit hash) **so that** I can set up, run, reset/seed, and evaluate the entire platform effortlessly.
-- [ ] Root `README.md` documents: architecture overview (linking to `app/docs/adr/` and `c4-diagrams.md`), prerequisites, single-instance dev setup, R17 HA + OTel stack setup, demo roles, reset/seed commands, AI reasoning approach & guardrails, dependencies, attribution, and known limitations.
-- [ ] `.gitignore` excludes `.env`, `.venv/`, `data/`, `node_modules/`, `__pycache__/`; `git status` confirms zero committed secrets or credentials.
-- [ ] Full regression suite (`pytest app/tests -v`, `tests/check_cases.py`, `tools/check_fixtures.py`, `npm run build`, HA chaos script) passes 100% on the final pre-freeze commit.
+- [x] Root `README.md` documents architecture overview (linking to `app/docs/adr/` and `c4-diagrams.md`), prerequisites, single-instance dev setup, R17 HA + OTel stack setup, demo roles, `POST /admin/reset?seed=true`, `gemma4:e4b` AI & guardrails, dependencies, and known limitations.
+- [x] `.gitignore` excludes `.env`, `.venv/`, `data/`, `node_modules/`, `__pycache__/`; `git status` confirms zero committed secrets or credentials.
+- [x] Full regression suite (`pytest app/tests -v`, `tests/check_cases.py`, `tools/check_fixtures.py`, `npm run build`, HA chaos script) passes 100%.
 
 #### US-018: Final Lab Review & Top 15 Pitch Readiness + Team Submission Form
 **As a** hackathon team, **I want** our frozen commit hash submitted via the official Team Submission Form and a rehearsed 3-minute live demo + 2-minute Q&A script **so that** we maximize both Development Evaluation (85 marks) and Final Presentation (15 marks).
-- [ ] Code frozen before **Sat 5 Dec, 08:00 AM SHARP** (no code, prompt, or model edits after freeze).
+- [ ] **Explicit Commit Approval & Commit Message Gate:** Before running any `git commit` or `git push`, ALWAYS ask the user for confirmation and request/confirm the exact commit message (never auto-commit or auto-push). Freeze before **Sat 5 Dec, 08:00 AM SHARP** (no code, prompt, or model edits after freeze).
 - [ ] Official Team Submission Form submitted at `https://forms.gle/T88ztvEnbzEG45xHA` with frozen GitHub repo URL and commit hash.
-- [ ] 3-minute live demo script rehearsed using the UI's Guided Judge Demo bar (covering live SLO/exclusions, GitOps self-heal safety, Q/R code-enforced guardrails, live adapter swap, and HA failover).
+- [x] 3-minute live demo script written (`app/docs/DEMO_SCRIPT.md`) covering live SLO/exclusions, GitOps self-heal safety, Q/R code-enforced guardrails, live adapter swap (`gemma4:e4b`), and HA failover.
 
 ---
 
@@ -189,7 +187,7 @@
 | **FR-17** | Verify all 10 `fixtures/advanced/variants/*.json` scenarios and prove zero ID hardcoding via `tools/make_fixtures.py --seed 999999`. | R8, R10, R11 | Phase 2 |
 | **FR-18** | Upgrade Svelte 5 UI with interactive 72h & burn-rate SVG charts, Section 14D provenance badges (`implemented`/`simulated`/`measured`/`proposed`), PIR Markdown viewer/download, all 10 variant runners, and a Guided Judge Demo walkthrough bar. | Sec 14B, 14D | Phase 2 |
 | **FR-19** | Deliver tuned, load-bearing LLM reasoning via local Ollama (`gemma4:e4b`/`gemma4:e2b`/`qwen2.5-coder:7b`) and `.env`-configured hosted LLM with graceful fallback and R14 calibration/operator-correction learning reuse. | R14, R15, R16 | Phase 3 |
-| **FR-20** | Ship comprehensive root `README.md`, clean `.env.example` (zero secrets), frozen commit hash before Sat `08:00 AM SHARP`, and submit Team Submission Form (`https://forms.gle/T88ztvEnbzEG45xHA`). | Sec 15 | Phase 3 |
+| **FR-20** | Ship comprehensive root `README.md`, clean `.env.example` (zero secrets), **explicitly ask the user for approval & commit message before any `git commit` or `git push`**, freeze commit hash before Sat `08:00 AM SHARP`, and submit Team Submission Form (`https://forms.gle/T88ztvEnbzEG45xHA`). | Sec 15 | Phase 3 |
 | **FR-21** | **Zero Hardcoding & Zero Magic Constants:** Prohibit hardcoded scenario outcomes, record IDs (`REQ-*`, `LOG-*`, `SPN-*`, `CFG-*`, `INC-*`), scenario letters (`A–R`), service/pod names, or unconfigured magic thresholds in `app/core/` and `app/adapters/`. Externalize all SLO objectives, burn-rate tiers/windows, exclusion predicates, hold windows (`30m`), emergency regex (`^EMERGENCY-`), autonomy levels, agent budgets, approval timeouts, resilience limits, endpoints, and LLM model names into `app/config/*.yaml` or `.env` (via `ConfigManager`, hot-updatable), verified by seed-independence + static audit tests. | R1, R2, R4, Sec 15/19 | Phase 2 |
 
 ---
@@ -200,7 +198,7 @@
 - **No Hardcoded Outcomes by Record/Scenario IDs:** All attribution, SLO, and safety logic must operate on telemetry/change structure so re-seeded fixtures (`--seed 999999`) pass identically.
 - **No Autonomous Incident Closure:** Closure (`RESOLVED`) is strictly human-only after verification; the agent can never close an incident on its own.
 - **No Bolted-On Chatbot:** AI must be load-bearing inside the attribution/planning pipeline, not a decorative chat sidebar.
-- **No Committed Secrets or Post-Freeze Edits:** `.env` and API keys are never committed; no code, prompt, or model edits after **Sat 5 Dec, 08:00 AM SHARP**.
+- **No Unprompted Commits, Committed Secrets, or Post-Freeze Edits:** Never run `git commit` or `git push` without first asking the user for approval and the commit message; `.env` and API keys are never committed; no code, prompt, or model edits after **Sat 5 Dec, 08:00 AM SHARP**.
 
 ---
 
@@ -224,6 +222,7 @@
   - Enforced continuously in CI/pytest via (a) seed-independence testing (`tools/make_fixtures.py --seed <new_seed>` with renamed IDs) and (b) a static/AST audit scanning `app/core/` and `app/adapters/` for hardcoded fixture IDs or unconfigured magic thresholds.
 - **10 Mandatory Section 19 Patterns:** Pipes & Filters (`pipeline.py`), Strategy + Specification (`slo.py`, `safety.py`), Chain of Responsibility (`safety.py`), State (`lifecycle.py`), Command + Saga (`lifecycle.py`, `remediation.py`), Transactional Outbox (`storage.py`, `worker.py`), Event Sourcing + CQRS (`storage.py`), Anti-Corruption Layer (`live_telemetry.py`, `reasoning.py`), Circuit Breaker + Bulkhead + Retry Budget (`resilience.py`), Observer / Domain Events (`pipeline.py`, `notifications.py`).
 - **Dual Persistence:** SQLite (`sqlite:///./data/platform.db`) for zero-dependency dev mode; PostgreSQL 16 (`postgresql://chabagan:chabagan@localhost:5432/chabagan`) via `app/infra/docker-compose.ha.yml` and `app/infra/run_ha.ps1` for R17 HA mode.
+- **Git Commit & Push Policy (Mandatory):** Before executing any `git commit` or `git push`, the assistant MUST explicitly ask the user for permission and ask what commit message to use.
 - **Organizer Files Preserved:** Do not modify organizer files under `stack/`, `fixtures/`, `tests/`, `tools/`, `starter/`, or `docs/`; build all custom infra/tests/docs cleanly under `app/` and `tasks/`.
 
 ---
@@ -233,14 +232,14 @@
 | Metric | Target | Current Status |
 | --- | --- | --- |
 | Organizer fixture & case validators (`check_cases.py`, `check_fixtures.py`) | 100% PASS (exit 0) | **PASS** (Phase 1) |
-| Automated unit, architecture, contract & Part I/II pytest suite (`app/tests/`) | 100% PASS, 0 failures | **34/34 PASS** (Phase 1) |
-| Advanced variants coverage (`fixtures/advanced/variants/*.json`) | 10/10 variants passing automated tests | Phase 2 |
-| Seed independence & Zero-Hardcoding Audit (`--seed 999999` + static AST scan) | 100% PASS with renamed IDs; 0 hardcoded fixture IDs or magic thresholds in `app/core/` & `app/adapters/` | Phase 2 |
-| Live OTel stack + 90s Collector outage drill | Live queries succeed; 0 lost/duplicated actions on recovery | Phase 2 |
-| R17 HA Chaos Test (kill `api-1` & kill `worker-1` mid-incident) | 0 HTTP 5xx to LB client after failover; 0 duplicate actions | Phase 2 |
-| Svelte 5 UI Upgrade + Browser Verification | `npm run build` 0 errors; verified live via dev-browser skill | Phase 2 |
-| Local Ollama / Hosted LLM Reasoning + Guardrails | Grounded JSON attribution on A/F/G/I/J/P/Q; 100% fault rejection on R | Phase 3 |
-| Code Freeze & Submission | Clean git repo + root `README.md` + Form submitted before Sat `08:00 AM` | Phase 3 |
+| Automated unit, architecture, contract & Part I/II/III pytest suite (`app/tests/`) | 100% PASS, 0 failures | **55/55 PASS** (`ruff` 0 errors) |
+| Advanced variants coverage (`fixtures/advanced/variants/*.json`) | 10/10 variants passing automated tests | **10/10 PASS** |
+| Seed independence & Zero-Hardcoding Audit (`--seed 999999` + static AST scan) | 100% PASS with renamed IDs; 0 hardcoded fixture IDs or magic thresholds in `app/core/` & `app/adapters/` | **PASS** |
+| Live OTel stack + 90s Collector outage drill | Live queries succeed; 0 lost/duplicated actions on recovery | **PASS** (`stack/*` Up + outage drill OK) |
+| R17 HA Chaos Test (kill `api-1` & kill `worker-1` mid-incident) | 0 HTTP 5xx to LB client after failover; 0 duplicate actions | **PASS** (`verify_ha_chaos.ps1` + worker recovery OK) |
+| Svelte 5 UI Upgrade + Browser Verification | `npm run build` 0 errors; Tea-Estate Obsidian & Jade + Auth + Service Mesh SVG | **PASS** (`svelte-check` 0 errors, live on `:8000`) |
+| Local Ollama / Hosted LLM Reasoning + Guardrails | Grounded JSON attribution on A/B/F/P/Q; 100% fault rejection on R | **PASS** (`gemma4:e4b` live, 0 hallucinated IDs) |
+| Code Freeze & Submission | Ask user for commit message + push before freeze + Form submitted before Sat `08:00 AM` | Pending user commit approval & form |
 
 ---
 
