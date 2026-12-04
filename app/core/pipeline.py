@@ -18,6 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field as dc_field, replace as dc_replace
 from datetime import timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
+import time
 import uuid
 
 from app.core.attribution import AttributionEngine, validate_evidence_links
@@ -83,6 +84,18 @@ class DomainEventBus:
 
     def __init__(self) -> None:
         self._subscribers: Dict[str, List[EventHandler]] = defaultdict(list)
+        self._activity_handlers: List[Callable[[Dict[str, Any]], None]] = []
+
+    def on_activity(self, handler: Callable[[Dict[str, Any]], None]) -> None:
+        """Subscribe to live agent activity (stage started, step recorded, model called)."""
+        self._activity_handlers.append(handler)
+
+    def emit_activity(self, item: Dict[str, Any]) -> None:
+        for handler in list(self._activity_handlers):
+            try:
+                handler(dict(item))
+            except Exception:
+                continue
 
     def subscribe(self, event_type: str, handler: EventHandler) -> None:
         """Subscribe to a specific AuditEventType value or '*' for all events."""
@@ -223,6 +236,21 @@ class IncidentPipeline(IncidentCommandPort):
     ) -> None:
         inc.tool_calls_used += tool_calls
         inc.tokens_used += tokens_used
+        self._event_bus.emit_activity(
+            {
+                "at": self._clock.now_iso(),
+                "kind": "step",
+                "incident_id": inc.id,
+                "stage": stage,
+                "actor": actor,
+                "action": action,
+                "text": output_summary[:400],
+                "input": input_summary[:300],
+                "guardrail": (
+                    {"layer": verdict.layer, "allowed": verdict.allowed, "reason": verdict.reason[:200]} if verdict else None
+                ),
+            }
+        )
         inc.trajectory.append(
             TrajectoryStep(
                 step_number=len(inc.trajectory) + 1,
@@ -273,17 +301,50 @@ class IncidentPipeline(IncidentCommandPort):
         )
 
         # Execute 8 ordered Pipes & Filters stages
-        self._stage_1_collect(ctx)
-        self._stage_2_observe(ctx)
-        self._stage_3_correlate(ctx)
-        self._stage_4_attribute(ctx)
-        self._stage_5_decide(ctx)
-        self._stage_6_remediate(ctx)
-        self._stage_7_verify(ctx)
-        self._stage_8_learn(ctx)
+        run_id = uuid.uuid4().hex[:8]
+        stages = [
+            ("Collect", "Reading metrics, logs, traces and change history", self._stage_1_collect),
+            ("Observe", "Applying exclusions and computing the SLI and burn rate", self._stage_2_observe),
+            ("Correlate", "Joining evidence by trace and request IDs", self._stage_3_correlate),
+            ("Attribute", "Classifying failures and ranking candidate changes", self._stage_4_attribute),
+            ("Decide", "Proposing a recovery plan and checking it against guardrails", self._stage_5_decide),
+            ("Remediate", "Running the safety gate chain", self._stage_6_remediate),
+            ("Verify", "Recording what still needs verification", self._stage_7_verify),
+            ("Learn", "Updating calibration and operator corrections", self._stage_8_learn),
+        ]
+        self._activity(run_id, ctx, "run_started", f"Analysing {service} ({scenario or 'live'})")
+        for idx, (name, what, fn) in enumerate(stages, start=1):
+            self._activity(run_id, ctx, "stage_started", what, stage=name, stage_index=idx)
+            started = time.perf_counter()
+            fn(ctx)
+            self._activity(
+                run_id, ctx, "stage_finished", what, stage=name, stage_index=idx,
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 1),
+            )
 
         assert ctx.incident is not None
+        self._activity(
+            run_id, ctx, "run_finished",
+            f"{ctx.incident.id}: {ctx.incident.status.value}, {ctx.incident.severity.value}",
+            incident_id=ctx.incident.id,
+        )
         return ctx.incident
+
+    def _activity(self, run_id: str, ctx: "PipelineContext", kind: str, text: str, **extra: Any) -> None:
+        inc = ctx.incident
+        self._event_bus.emit_activity(
+            {
+                "run_id": run_id,
+                "at": self._clock.now_iso(),
+                "kind": kind,
+                "text": text,
+                "service": ctx.service,
+                "scenario": ctx.scenario,
+                "incident_id": inc.id if inc is not None else None,
+                "reasoning": getattr(self._reasoning, "adapter_name", "unknown"),
+                **extra,
+            }
+        )
 
     def _stage_1_collect(self, ctx: PipelineContext) -> None:
         ctx.observations = self._metrics.get_request_observations(ctx.service)
@@ -575,6 +636,17 @@ class IncidentPipeline(IncidentCommandPort):
                 "known_evidence_ids": sorted(ctx.known_evidence_ids),
                 "attribution": inc.attribution.object_name if inc.attribution else "",
             }
+            self._event_bus.emit_activity(
+                {
+                    "at": self._clock.now_iso(),
+                    "kind": "model_call_started",
+                    "incident_id": inc.id,
+                    "stage": "Reason",
+                    "actor": getattr(self._reasoning, "adapter_name", "reasoning"),
+                    "text": f"Asking {getattr(self._reasoning, 'adapter_name', 'the reasoning adapter')} to propose a plan "
+                    f"from {len(bundle.get('known_evidence_ids', []))} evidence IDs",
+                }
+            )
             try:
                 resp = self._reasoning.propose_plan(inc, bundle)
             except Exception as exc:
@@ -600,6 +672,21 @@ class IncidentPipeline(IncidentCommandPort):
                 )
                 return
 
+            model_meta = dict(getattr(self._reasoning, "last_call_telemetry", {}) or {})
+            self._event_bus.emit_activity(
+                {
+                    "at": self._clock.now_iso(),
+                    "kind": "model_call_finished",
+                    "incident_id": inc.id,
+                    "stage": "Reason",
+                    "actor": f"{resp.provider}:{resp.model}" if getattr(resp, "model", None) else self._reasoning.adapter_name,
+                    "text": (model_meta.get("reasoning_summary") or "")[:600]
+                    or f"{'Answer received' if not resp.error else 'Failed: ' + str(resp.error)[:200]}",
+                    "tokens": resp.tokens_used,
+                    "duration_ms": resp.latency_ms,
+                    "response_preview": (resp.raw_text or "")[:1200],
+                }
+            )
             since_1h = (self._clock.now() - timedelta(hours=1)).isoformat()
             actions_1h = self._store.count_actions_since(since_1h)
             parsed, verdicts = self._guardrails.validate_reasoning_output(
@@ -684,7 +771,7 @@ class IncidentPipeline(IncidentCommandPort):
     def _stage_6_remediate(self, ctx: PipelineContext) -> None:
         assert ctx.incident is not None
         inc = ctx.incident
-        if inc.status in (IncidentStatus.NEEDS_REVIEW, IncidentStatus.ESCALATED, IncidentStatus.RESOLVED):
+        if inc.status in (IncidentStatus.NEEDS_REVIEW, IncidentStatus.ESCALATED, IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
             return
         plan = inc.active_plan
         if plan is None or not plan.actions:
@@ -1008,6 +1095,9 @@ class IncidentPipeline(IncidentCommandPort):
             post_burn_rate=post_burn_rate,
             notes=notes,
         )
+
+    def dismiss_incident(self, incident_id: str, actor: str, reason: str, is_human: bool = True) -> Incident:
+        return self._lifecycle.dismiss_incident(incident_id=incident_id, actor=actor, reason=reason, is_human=is_human)
 
     def record_operator_event(
         self,

@@ -378,6 +378,27 @@ class GitHubPullRequestRemediationAdapter:
         except (httpx.HTTPError, RuntimeError) as exc:
             return self._failure(action, f"Compensation failed: {exc}", {"branch": branch})
 
+    def list_pull_requests(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Recent PRs on the mesh config repo (read-only)."""
+        resp = self._call("GET", f"/repos/{self.repo}/pulls", params={"state": "all", "per_page": max(1, min(limit, 50))})
+        resp.raise_for_status()
+        out: List[Dict[str, Any]] = []
+        for pr in resp.json():
+            out.append(
+                {
+                    "number": pr.get("number"),
+                    "title": pr.get("title"),
+                    "url": pr.get("html_url"),
+                    "state": "merged" if pr.get("merged_at") else pr.get("state"),
+                    "author": (pr.get("user") or {}).get("login"),
+                    "branch": (pr.get("head") or {}).get("ref"),
+                    "created_at": pr.get("created_at"),
+                    "merged_at": pr.get("merged_at"),
+                    "by_platform": str((pr.get("head") or {}).get("ref", "")).startswith(f"{self.branch_prefix}/"),
+                }
+            )
+        return out
+
     # -- PR checks and human merge --------------------------------------------
     def _checks_for(self, sha: str) -> List[Dict[str, Any]]:
         checks: List[Dict[str, Any]] = []
@@ -434,6 +455,12 @@ class GitHubPullRequestRemediationAdapter:
             return {**status, "error": str(exc)}
         if not pr:
             return {**status, "pr": None}
+        try:  # the list endpoint omits merged_by; the single-PR endpoint has it
+            detail = self._call("GET", f"/repos/{self.repo}/pulls/{pr['number']}")
+            if detail.status_code == 200:
+                pr = detail.json()
+        except (httpx.HTTPError, RuntimeError):
+            pass
         merge_sha = pr.get("merge_commit_sha") if pr.get("merged_at") else None
         head_sha = (pr.get("head") or {}).get("sha", "")
         status["title"] = pr.get("title")

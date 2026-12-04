@@ -208,6 +208,13 @@ class VerificationRequest(BaseModel):
     notes: str = ""
 
 
+class DismissRequest(BaseModel):
+    """POST /incidents/{id}/dismiss (human-only, reason required)."""
+
+    reason: str = Field(..., min_length=3, max_length=500)
+    actor: Optional[str] = None
+
+
 class GitOpsMergeRequest(BaseModel):
     """POST /incidents/{id}/gitops/merge (human-only, secret-code gated)."""
 

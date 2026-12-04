@@ -20,7 +20,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
 
@@ -625,6 +625,12 @@ class OllamaLLMReasoningAdapter:
         except ValueError:
             parsed = None
 
+        rationale = ""
+        if parsed:
+            for key in ("rationale", "reasoning", "narrative", "explanation", "summary"):
+                if isinstance(parsed.get(key), str) and parsed[key].strip():
+                    rationale = parsed[key].strip()
+                    break
         telemetry_meta = {
             "provider": self.provider,
             "model": self.model,
@@ -632,6 +638,10 @@ class OllamaLLMReasoningAdapter:
             "completion_tokens": completion_tokens,
             "tokens_used": total_tokens,
             "duration_ms": duration_ms,
+            # The model's answer is untrusted data: stored for audit and shown to operators,
+            # never acted on until the output, tool, policy and budget guardrails accept it.
+            "reasoning_summary": rationale[:1000],
+            "model_output": raw_text[:4000],
         }
         self.last_call_telemetry = telemetry_meta
 
@@ -647,7 +657,8 @@ class OllamaLLMReasoningAdapter:
                     action=stage_action,
                     input_summary=f"model={self.model}, prompt_tokens={prompt_tokens}",
                     output_summary=(
-                        f"json_ok={parsed is not None}, completion_tokens={completion_tokens}, duration_ms={duration_ms}"
+                        (f"{rationale[:300]} | " if rationale else "")
+                        + f"json_ok={parsed is not None}, completion_tokens={completion_tokens}, duration_ms={duration_ms}"
                     ),
                     tool_calls=1,
                     tokens_used=total_tokens,
@@ -664,6 +675,59 @@ class OllamaLLMReasoningAdapter:
             latency_ms=duration_ms,
             error=None if raw_text else "Empty response from LLM",
         )
+
+    def chat_text(self, system: str, user: str, max_tokens: int = 700) -> Dict[str, Any]:
+        """Plain-text chat completion (used by the read-only assistant). Never raises."""
+        t0 = time.perf_counter()
+
+        def _invoke() -> Tuple[str, int, int]:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                if self.provider == "ollama":
+                    resp = client.post(
+                        f"{self.endpoint}/api/chat",
+                        json={
+                            "model": self.model,
+                            "stream": False,
+                            "think": False,
+                            "options": {"temperature": 0.1, "num_ctx": max(self.num_ctx, 8192), "num_predict": max_tokens},
+                            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    return (
+                        str((data.get("message") or {}).get("content", "")),
+                        int(data.get("prompt_eval_count", 0)),
+                        int(data.get("eval_count", 0)),
+                    )
+                url = self.endpoint if self.endpoint.endswith("/chat/completions") else f"{self.endpoint}/v1/chat/completions"
+                headers = {"Content-Type": "application/json"}
+                if self.api_key:
+                    headers["Authorization"] = f"Bearer {self.api_key}"
+                resp = client.post(
+                    url,
+                    headers=headers,
+                    json={
+                        "model": self.model,
+                        "temperature": 0.1,
+                        "max_tokens": max_tokens,
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                usage = data.get("usage") or {}
+                return (
+                    str(data["choices"][0]["message"]["content"]),
+                    int(usage.get("prompt_tokens", 0)),
+                    int(usage.get("completion_tokens", 0)),
+                )
+
+        try:
+            text, p_tok, c_tok = self._executor.call(_invoke)
+            return {"text": text, "tokens": p_tok + c_tok, "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1), "error": None, "model": self.model}
+        except Exception as exc:  # noqa: BLE001
+            return {"text": "", "tokens": 0, "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1), "error": f"{type(exc).__name__}: {exc}", "model": self.model}
 
     def propose_attribution(
         self,

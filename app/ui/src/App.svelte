@@ -25,7 +25,16 @@
   import TopBar from './components/TopBar.svelte';
   import JudgeDemoBar from './components/JudgeDemoBar.svelte';
   import CommandCenterView, { type PanelKey } from './components/CommandCenterView.svelte';
-  import IncidentSidebar from './components/IncidentSidebar.svelte';
+  import AppSidebar, { type AppPage } from './components/AppSidebar.svelte';
+  import IncidentsPage from './components/pages/IncidentsPage.svelte';
+  import ServicesPage from './components/pages/ServicesPage.svelte';
+  import ChangesPage from './components/pages/ChangesPage.svelte';
+  import LogsPage from './components/pages/LogsPage.svelte';
+  import AuditLogPage from './components/pages/AuditLogPage.svelte';
+  import SettingsPage from './components/pages/SettingsPage.svelte';
+  import AgentActivityPage from './components/pages/AgentActivityPage.svelte';
+  import ChatPage from './components/pages/ChatPage.svelte';
+  import { isClosedStatus } from './lib/ops';
   import IncidentWorkspace, { type TabId } from './components/IncidentWorkspace.svelte';
   import ScenarioDrawer from './components/ScenarioDrawer.svelte';
   import SafetyConfirmModal, { type SafetyConfirmPayload } from './components/SafetyConfirmModal.svelte';
@@ -50,7 +59,9 @@
 
   let scenarios = $state<ScenarioInfo[]>(DEFAULT_SCENARIOS);
   let services = $state<ServiceInfo[]>([]);
-  let activeView = $state<'command' | 'incidents'>('command');
+  type ViewId = 'command' | 'incidents' | 'incident-list' | 'ai' | 'chat' | 'services' | 'changes' | 'logs' | 'audit' | 'settings';
+  let activeView = $state<ViewId>('command');
+  let servicesPageSlug = $state<string | null>(null);
   let activePanel = $state<PanelKey>('services');
   let selectedServiceSlug = $state<string | null>(null);
   let incidents = $state<IncidentDetail[]>([]);
@@ -58,7 +69,7 @@
   const VALID_TABS: TabId[] = ['observe', 'attribution', 'remediate', 'trajectory', 'audit'];
 
   function parseSlugPath(pathname: string): {
-    view: 'command' | 'incidents';
+    view: ViewId;
     panel: PanelKey;
     serviceSlug: string | null;
     incidentId: string | null;
@@ -68,6 +79,17 @@
     const clean = pathname.replace(/\/+$/, '') || '/';
     const stripped = clean.startsWith('/ui/') ? clean.slice(3) : clean === '/ui' ? '/' : clean;
     const parts = stripped.split('/').filter(Boolean);
+
+    if (parts[0] === 'incidents' && !parts[1]) {
+      return { view: 'incident-list', panel: 'services', serviceSlug: null, incidentId: null, tab: null, canonical: '/ui/incidents' };
+    }
+    if (parts[0] === 'services') {
+      const svc = parts[1] ? decodeURIComponent(parts[1]) : null;
+      return { view: 'services', panel: 'services', serviceSlug: svc, incidentId: null, tab: null, canonical: svc ? `/ui/services/${encodeURIComponent(svc)}` : '/ui/services' };
+    }
+    if (parts[0] === 'changes' || parts[0] === 'logs' || parts[0] === 'audit' || parts[0] === 'settings' || parts[0] === 'ai' || parts[0] === 'chat') {
+      return { view: parts[0], panel: 'services', serviceSlug: null, incidentId: null, tab: null, canonical: `/ui/${parts[0]}` };
+    }
 
     if (parts[0] === 'incidents') {
       const incidentId = parts[1] ? decodeURIComponent(parts[1]) : null;
@@ -85,8 +107,8 @@
     const panel: PanelKey = first === 'errors' || first === 'ai' || first === 'alerts' ? first : 'services';
     const serviceSlug = panel === 'services' && second ? decodeURIComponent(second) : null;
     const canonical = serviceSlug
-      ? `/ui/services/${encodeURIComponent(serviceSlug)}`
-      : `/ui/${panel}`;
+      ? `/ui/command/services/${encodeURIComponent(serviceSlug)}`
+      : `/ui/command/${panel}`;
     return { view: 'command', panel, serviceSlug, incidentId: null, tab: null, canonical };
   }
 
@@ -104,9 +126,24 @@
     selectedServiceSlug = panel === 'services' ? serviceSlug : null;
     const slug =
       panel === 'services' && serviceSlug
-        ? `/ui/services/${encodeURIComponent(serviceSlug)}`
-        : `/ui/${panel}`;
+        ? `/ui/command/services/${encodeURIComponent(serviceSlug)}`
+        : `/ui/command/${panel}`;
     navigateToSlug(slug);
+  }
+
+  function goToPage(page: AppPage) {
+    if (page === 'command') {
+      goToCommand(activePanel);
+      return;
+    }
+    activeView = page;
+    navigateToSlug(page === 'incident-list' ? '/ui/incidents' : page === 'services' && servicesPageSlug ? `/ui/services/${encodeURIComponent(servicesPageSlug)}` : `/ui/${page}`);
+    if (page === 'incident-list') void api.getIncidents().then((list) => (incidents = list)).catch(() => {});
+  }
+
+  function selectServicesPageSlug(svc: string | null) {
+    servicesPageSlug = svc;
+    navigateToSlug(svc ? `/ui/services/${encodeURIComponent(svc)}` : '/ui/services');
   }
 
   function goToIncidents(id?: string | null, tab?: TabId) {
@@ -655,6 +692,21 @@
     }
   }
 
+  async function handleDismissIncident(reason: string) {
+    if (!selectedIncidentId) return;
+    busy = true;
+    try {
+      await api.dismissIncident(selectedIncidentId, reason, ctx);
+      await refreshSelectedIncident(selectedIncidentId);
+      incidents = await api.getIncidents();
+      showSuccess(`Incident ${selectedIncidentId} dismissed`);
+    } catch (err) {
+      showError(err, 'Failed to dismiss incident');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function handleCloseIncident(summary: string) {
     if (!selectedIncidentId) return;
     busy = true;
@@ -710,7 +762,8 @@
       const parsed = parseSlugPath(window.location.pathname);
       activeView = parsed.view;
       activePanel = parsed.panel;
-      selectedServiceSlug = parsed.serviceSlug;
+      if (parsed.view === 'services') servicesPageSlug = parsed.serviceSlug;
+      else selectedServiceSlug = parsed.serviceSlug;
       if (parsed.tab) activeTab = parsed.tab;
       if (parsed.incidentId) {
         selectedIncidentId = parsed.incidentId;
@@ -820,8 +873,8 @@
   <div class="flex min-h-screen flex-col bg-[#060908] text-stone-100">
     <TopBar
       {user}
-      {activeView}
-      onViewChange={(v) => (v === 'command' ? goToCommand(activePanel) : goToIncidents())}
+      activeView={activeView === 'command' ? 'command' : 'incidents'}
+      onViewChange={(v) => (v === 'command' ? goToCommand(activePanel) : goToPage('incident-list'))}
       onLogout={handleLogout}
       {agentStatus}
       onAutonomyChange={handleAutonomyChange}
@@ -849,6 +902,13 @@
     />
 
     <!-- Main Commander Layout: Centralized Command Center OR Two-Pane Incident Workspace -->
+    <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <AppSidebar
+        active={activeView}
+        activeIncidents={incidents.filter((i) => !isClosedStatus(i.status)).length}
+        onNavigate={goToPage}
+      />
+      <div class="flex min-w-0 flex-1 flex-col">
     {#if activeView === 'command'}
       <CommandCenterView
         {user}
@@ -879,17 +939,63 @@
         }}
         onRefresh={refreshAll}
       />
-    {:else}
-    <!-- Main Two-Pane Commander Layout -->
-    <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
-      <IncidentSidebar
+    {:else if activeView === 'incident-list'}
+      <IncidentsPage
         {incidents}
-        {selectedIncidentId}
-        {flashedIds}
-        onSelectIncident={selectIncident}
-        onRefresh={refreshAll}
-        onOpenScenarioDrawer={() => (scenarioDrawerOpen = true)}
+        {busy}
+        onOpen={(id) => goToIncidents(id, 'observe')}
+        onDetectLive={async () => {
+          await handleRunScenario('live-mesh');
+          goToIncidents(selectedIncidentId, 'observe');
+        }}
+        onOpenScenarios={() => (scenarioDrawerOpen = true)}
       />
+    {:else if activeView === 'services'}
+      <ServicesPage
+        {incidents}
+        owners={Object.fromEntries(services.map((s) => [s.name, s.owner]))}
+        selected={servicesPageSlug}
+        onSelect={selectServicesPageSlug}
+        onOpenIncident={(id) => goToIncidents(id, 'observe')}
+      />
+    {:else if activeView === 'ai'}
+      <AgentActivityPage onOpenIncident={(id) => goToIncidents(id, 'trajectory')} />
+    {:else if activeView === 'chat'}
+      <ChatPage
+        onOpenIncident={(id) => goToIncidents(id, 'observe')}
+        onOpenService={(svc) => {
+          activeView = 'services';
+          selectServicesPageSlug(svc);
+        }}
+      />
+    {:else if activeView === 'changes'}
+      <ChangesPage />
+    {:else if activeView === 'logs'}
+      <LogsPage services={services.map((s) => s.name)} />
+    {:else if activeView === 'audit'}
+      <AuditLogPage onOpenIncident={(id) => goToIncidents(id, 'audit')} />
+    {:else if activeView === 'settings'}
+      <SettingsPage
+        {adapters}
+        {agentStatus}
+        {busy}
+        onAdapterChange={handleAdapterChange}
+        onAutonomyChange={handleAutonomyChange}
+        onRequestKillSwitch={requestKillSwitch}
+        onRequestResetDemo={requestResetDemo}
+      />
+    {:else}
+    <!-- Single incident: one column, with a way back to the full list -->
+    <div class="flex min-h-0 flex-1 flex-col">
+      <div class="flex items-center gap-3 border-b border-white/[0.06] px-5 py-2 text-xs">
+        <button type="button" onclick={() => goToPage('incident-list')} class="text-sky-300 hover:underline">← All incidents</button>
+        {#if incidents.length > 1 && selectedIncidentId}
+          {@const idx = incidents.findIndex((i) => i.id === selectedIncidentId)}
+          <span class="text-stone-500">{idx + 1} of {incidents.length}</span>
+          <button type="button" disabled={idx <= 0} onclick={() => goToIncidents(incidents[idx - 1].id)} class="text-stone-300 hover:text-white disabled:opacity-30">Previous</button>
+          <button type="button" disabled={idx < 0 || idx >= incidents.length - 1} onclick={() => goToIncidents(incidents[idx + 1].id)} class="text-stone-300 hover:text-white disabled:opacity-30">Next</button>
+        {/if}
+      </div>
 
       {#if selectedIncident}
         <IncidentWorkspace
@@ -917,6 +1023,7 @@
           onExecuteAction={handleExecuteAction}
           onVerify={handleVerify}
           onMeasureVerify={handleMeasureVerify}
+          onDismissIncident={handleDismissIncident}
           onCloseIncident={handleCloseIncident}
           onRefreshHistory={() => (selectedIncidentId ? refreshSelectedIncident(selectedIncidentId) : Promise.resolve())}
         />
@@ -945,6 +1052,8 @@
       {/if}
     </div>
     {/if}
+      </div>
+    </div>
 
     <!-- Floating Bottom-Right Toast Notification -->
     {#if toast}

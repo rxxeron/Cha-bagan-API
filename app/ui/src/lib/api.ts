@@ -446,6 +446,8 @@ function normalizeTrajectory(raw: unknown): TrajectoryStep[] {
         reason: String(v.reason ?? v.message ?? ''),
       })),
       model: modelName ? String(modelName) : null,
+      reasoning_summary: meta.reasoning_summary ? String(meta.reasoning_summary) : null,
+      model_output: meta.model_output ? String(meta.model_output) : null,
       prompt_tokens: promptTok,
       completion_tokens: compTok,
       tokens_used: totalTok,
@@ -491,7 +493,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
 
   return {
     id: String(raw.id ?? raw.incident_id ?? 'INC-UNKNOWN'),
-    scenario_id: raw.scenario_id ? String(raw.scenario_id) : undefined,
+    scenario_id: raw.scenario_id ?? raw.scenario ? String(raw.scenario_id ?? raw.scenario) : undefined,
     dataset: raw.dataset ? String(raw.dataset) : undefined,
     service: String(raw.service ?? 'payments-api'),
     title: String(raw.title ?? raw.summary ?? `Incident on ${raw.service ?? 'payments-api'}`),
@@ -880,6 +882,14 @@ export const api = {
     return request(
       `/incidents/${encodeURIComponent(id)}/verification`,
       { method: 'POST', body: JSON.stringify({ auto: true, actor: ctx.actor }) },
+      ctx
+    );
+  },
+
+  async dismissIncident(id: string, reason: string, ctx: RequestContext): Promise<unknown> {
+    return request(
+      `/incidents/${encodeURIComponent(id)}/dismiss`,
+      { method: 'POST', body: JSON.stringify({ reason, actor: ctx.actor }) },
       ctx
     );
   },

@@ -5,7 +5,8 @@ from __future__ import annotations
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Optional
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional
 
 from app.adapters.config_loader import (
     ConfigManager,
@@ -160,11 +161,30 @@ class RuntimeContainer:
 
         self.event_bus = DomainEventBus()
         self.event_bus.subscribe("*", self._forward_audit_event_to_sse)
+        self.activity_feed: Deque[Dict[str, Any]] = deque(maxlen=400)
+        self._activity_seq = 0
+        self.event_bus.on_activity(self.record_activity)
 
         self.telemetry: Any = self.fixture_telemetry
         self.reasoning: Any = self._reasoning_adapters["rules"]
         self.remediation: Any = self._remediation_adapters["simulated"]
         self.pipeline: IncidentPipeline = self._build_pipeline()
+
+    def record_activity(self, item: Dict[str, Any]) -> None:
+        """Keep recent agent activity for the live view and forward it to SSE subscribers."""
+        with self._lock:
+            self._activity_seq += 1
+            entry = {"seq": self._activity_seq, **item}
+            self.activity_feed.append(entry)
+        try:
+            self.notifications.publish_event("agent_activity", entry)
+        except Exception:
+            pass
+
+    def activity_since(self, after_seq: int = 0, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._lock:
+            items = [i for i in self.activity_feed if i["seq"] > after_seq]
+        return items[-limit:]
 
     def _forward_audit_event_to_sse(self, event: AuditEvent) -> None:
         self.notifications.publish_event("audit_event", asdict(event))

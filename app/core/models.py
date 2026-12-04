@@ -36,6 +36,7 @@ class IncidentStatus(str, Enum):
     EXECUTING = "EXECUTING"
     VERIFYING = "VERIFYING"
     RESOLVED = "RESOLVED"
+    DISMISSED = "DISMISSED"  # human-closed without remediation: false alarm, duplicate, test
     NEEDS_REVIEW = "NEEDS_REVIEW"
     ESCALATED = "ESCALATED"
 
@@ -104,6 +105,7 @@ class AuditEventType(str, Enum):
     INCIDENT_ESCALATED = "incident_escalated"
     VERIFICATION_RECORDED = "verification_recorded"
     INCIDENT_CLOSED = "incident_closed"
+    INCIDENT_DISMISSED = "incident_dismissed"
     # Additional required Part II & agentic audit event types
     CAUSE_REMOVED = "cause_removed"
     SYMPTOM_RESOLVED = "symptom_resolved"

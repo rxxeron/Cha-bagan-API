@@ -1,0 +1,465 @@
+<title>CHA-BAGAN Checkpoint 2 Brief</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap">
+<style>
+/* Layout: single reading column with a sticky contents rail on wide screens; tea-estate greens, ledger-paper neutrals */
+:root{
+  --bg:#f6f7f3; --surface:#ffffff; --ink:#1b2420; --muted:#5b6862; --line:#dfe4dd;
+  --leaf:#2f6b4f; --leaf-soft:#e3efe7; --amber:#9a6a12; --amber-soft:#f8eed8; --red:#a63a2c; --red-soft:#f7e2de; --sky:#2b5f86; --sky-soft:#e2edf5;
+  --display:"Fraunces",Georgia,serif; --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#111614; --surface:#18201c; --ink:#e4ebe6; --muted:#9aa8a1; --line:#2a352f;
+  --leaf:#7cc49c; --leaf-soft:#1d3127; --amber:#e0b25a; --amber-soft:#33291a; --red:#ec8a7b; --red-soft:#3a201c; --sky:#8ab9df; --sky-soft:#1a2a37; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#111614; --surface:#18201c; --ink:#e4ebe6; --muted:#9aa8a1; --line:#2a352f;
+  --leaf:#7cc49c; --leaf-soft:#1d3127; --amber:#e0b25a; --amber-soft:#33291a; --red:#ec8a7b; --red-soft:#3a201c; --sky:#8ab9df; --sky-soft:#1a2a37; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15.5px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:32px 80px}
+.wrap{max-width:1120px;margin:0 auto;display:grid;grid-template-columns:220px minmax(0,1fr);gap:48px}
+nav.toc{position:sticky;top:calc(env(safe-area-inset-top,0px) + 24px);align-self:start;font-size:13.5px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+nav.toc a{color:var(--muted);text-decoration:none}
+nav.toc a:hover,nav.toc a:focus-visible{color:var(--leaf);outline:none;text-decoration:underline}
+main{min-width:0}
+header.top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:28px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--leaf)}
+h1{font-family:var(--display);font-size:clamp(30px,4.2vw,42px);line-height:1.12;margin:8px 0 10px;text-wrap:balance}
+h2{font-family:var(--display);font-size:25px;line-height:1.2;margin:48px 0 12px;text-wrap:balance;scroll-margin-top:24px}
+h3{font-size:16px;margin:24px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.lede{color:var(--muted);font-size:16.5px;max-width:70ch}
+code,.mono{font-family:var(--mono);font-size:.88em}
+code{background:var(--leaf-soft);padding:1px 5px;border-radius:4px}
+a{color:var(--sky)}
+.meta{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:var(--muted);margin-top:10px}
+.verdict{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--amber);border-radius:8px;padding:18px 20px;margin:8px 0 20px}
+.verdict strong{font-size:17px}
+.pill{display:inline-block;font-family:var(--mono);font-size:11.5px;font-weight:500;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.ok{background:var(--leaf-soft);color:var(--leaf)} .warn{background:var(--amber-soft);color:var(--amber)} .bad{background:var(--red-soft);color:var(--red)} .info{background:var(--sky-soft);color:var(--sky)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface);margin:10px 0 16px}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:640px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:12px;font-family:var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:500;background:var(--bg)}
+tr:last-child td{border-bottom:none}
+td:first-child{font-weight:600;white-space:nowrap}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.box h3{margin-top:0}
+ul.tight{margin:0 0 12px;padding-left:20px} ul.tight li{margin:3px 0}
+pre{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;overflow-x:auto;font-family:var(--mono);font-size:13px;line-height:1.5;margin:10px 0 16px}
+pre.mermaid{background:var(--surface);text-align:center}
+.qa dt{font-weight:600;margin-top:14px}
+.qa dd{margin:4px 0 0;color:var(--ink);max-width:72ch}
+.qa dd::before{content:"Answer: ";font-family:var(--mono);font-size:12px;color:var(--leaf)}
+.num{font-variant-numeric:tabular-nums}
+@media (max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)} nav.toc{position:static;border-bottom:1px solid var(--line);padding-bottom:16px} nav.toc ol{grid-template-columns:repeat(2,minmax(0,1fr))} .grid2{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <ol>
+    <li><a href="#ready">Readiness</a></li>
+    <li><a href="#problem">The problem</a></li>
+    <li><a href="#arch">Architecture</a></li>
+    <li><a href="#pipeline">The 8-stage chain</a></li>
+    <li><a href="#reqs">R1–R17 coverage</a></li>
+    <li><a href="#scen">Scenarios A–R</a></li>
+    <li><a href="#safety">Safety and guardrails</a></li>
+    <li><a href="#ai">Where the AI is</a></li>
+    <li><a href="#gitops">GitOps and live mesh</a></li>
+    <li><a href="#fallbacks">Fallbacks</a></li>
+    <li><a href="#tonight">Built tonight</a></li>
+    <li><a href="#limits">Known limitations</a></li>
+    <li><a href="#future">Future plans</a></li>
+    <li><a href="#qa">Judge Q&amp;A prep</a></li>
+    <li><a href="#runbook">Demo runbook</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="top">
+  <div class="eyebrow">AI Builders Hackathon 2026 · Checkpoint 2 · Fri 4 Dec, 22:00–00:30 BST</div>
+  <h1>CHA-BAGAN OPS AI: what we built, how, and why</h1>
+  <p class="lede">An agentic incident commander for the Kolapata Pay service mesh. It decides whether an SLO is really burning, names the exact config change that broke it, proposes a safe fix, and refuses to act when a human or another controller owns the outcome.</p>
+  <div class="meta"><span>Repo: MU_Hackathon (branch <span class="mono">feat/ui-overhaul</span>)</span><span>Target system: kolapata-pay</span><span>Status as of 23:20 BST</span></div>
+</header>
+
+<section id="ready" aria-labelledby="h-ready">
+<h2 id="h-ready">Are we ready for Checkpoint 2?</h2>
+<div class="verdict">
+  <strong>Yes, apart from committing.</strong> 64 automated tests pass, every scenario A–R produces the expected behaviour, the HA stack is running, and both infrastructure drills passed again at 23:30–23:35. Before the judges reach us: commit tonight's work, and start the GitOps sync controller in its own terminal.
+</div>
+<div class="tbl"><table>
+<thead><tr><th>Item</th><th>State</th><th>Evidence / action</th></tr></thead>
+<tbody>
+<tr><td>Automated tests</td><td><span class="pill ok">64 / 64 pass</span></td><td><code>pytest app/tests</code>, ruff clean, organiser <code>check_cases.py</code> and <code>check_fixtures.py</code> pass</td></tr>
+<tr><td>Scenarios A–R</td><td><span class="pill ok">all behave</span></td><td>Swept through the API tonight, approve → execute → replay → verify</td></tr>
+<tr><td>OTel stack (Collector, Prometheus, Loki, Tempo, Grafana)</td><td><span class="pill ok">running</span></td><td>Containers up 5 h</td></tr>
+<tr><td>Postgres for HA</td><td><span class="pill ok">running</span></td><td><span class="mono">chabagan-postgres</span> healthy</td></tr>
+<tr><td>Nginx LB + 2 API instances + worker (R17)</td><td><span class="pill ok">running</span></td><td>:8080 → :8001 + :8002, worker-1; all healthy at 23:35</td></tr>
+<tr><td>90 s Collector outage drill</td><td><span class="pill info">passed 23:33</span></td><td>API stayed 200 throughout; Collector recovered; post-recovery OTLP replay 200</td></tr>
+<tr><td>HA chaos drill (kill api-1 mid-incident)</td><td><span class="pill info">passed 23:30</span></td><td>LB health, UI and incident via api-2 all 200; replay returned <code>action_replayed</code>, no duplicate</td></tr>
+<tr><td>Single-node app on :8000</td><td><span class="pill ok">running</span></td><td>Restarted tonight on the latest code</td></tr>
+<tr><td>Kolapata Pay live mesh (8 services)</td><td><span class="pill ok">running</span></td><td>:9100–9107, real Postgres/CockroachDB/Redis behind it</td></tr>
+<tr><td>GitOps sync controller</td><td><span class="pill warn">session-bound</span></td><td>Start it in its own terminal (see runbook) so it survives</td></tr>
+<tr><td>Git commit</td><td><span class="pill bad">not committed</span></td><td>All of tonight's work is uncommitted in both repos; agree the message as a team and commit</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="problem" aria-labelledby="h-problem">
+<h2 id="h-problem">The problem in one minute</h2>
+<p>At 02:01 a GitOps sync lowered the ledger-service connection pool from 200 to 20. Four minutes later payments-api returned 503s at 14.2%. Every pod was healthy. The on-call engineer restarted payments-api, then scaled it, and lost 22 minutes before anyone read the mesh config. The data was all there; nothing decided which data was authoritative, which thing was broken, or whether it was safe to act.</p>
+<div class="grid2">
+  <div class="box"><h3>Decision 1: is the SLO really burning?</h3><p>Measure at the edge and exclude the canary route, requests shed by the mesh rate limiter, and retries of already-failed requests. Burn rate comes from a long and a short window together, never one window.</p></div>
+  <div class="box"><h3>Decision 2: is the failing service the broken thing?</h3><p>A cause must name the object, field, old value, new value and the change event. A 503 with flag <code>UO</code> at the source reporter means the caller's pool overflowed, not that the callee crashed. No specific object means no attribution: we abstain.</p></div>
+  <div class="box"><h3>Decision 3: can it be fixed automatically?</h3><p>Not if a human changed it in the last 30 minutes, not if the commit matches an emergency pattern, and not if a self-healing controller would undo our change. Those wait for a human.</p></div>
+  <div class="box"><h3>Our answer</h3><p>A bounded agent that operates inside guardrails written in code, with a human owning every irreversible decision. The tea-garden sardar runs the day; the owner decides.</p></div>
+</div>
+</section>
+
+<section id="arch" aria-labelledby="h-arch">
+<h2 id="h-arch">Architecture</h2>
+<p><strong>Style: Hexagonal (Ports and Adapters).</strong> The domain core in <code>app/core/</code> uses only the Python standard library. It never imports FastAPI, SQLAlchemy, httpx, an LLM SDK, OpenTelemetry, Git or Kubernetes code. <code>test_architecture.py</code> parses every core file and fails the build if one imports an adapter. Every outside system plugs in through a port, and adapters are chosen by configuration, so we can swap one live during judging.</p>
+<pre class="mermaid">
+flowchart LR
+  subgraph Driving
+    UI[Svelte 5 console] --> API[FastAPI + RBAC]
+  end
+  API --> CMD{{IncidentCommand port}}
+  subgraph Core["Domain core (stdlib only)"]
+    CMD --> PIPE[8-stage pipeline]
+    PIPE --> SLO[SLO engine]
+    PIPE --> ATT[Attribution engine]
+    PIPE --> SAFE[Safety gate chain]
+    PIPE --> GR[Agent guardrails]
+    PIPE --> LIFE[Lifecycle state machine]
+  end
+  PIPE --> MQ[(Metrics)] & LQ[(Logs)] & TQ[(Traces)] & CE[(Change events)]
+  PIPE --> RS[(Reasoning)] & RM[(Remediation)] & NT[(Notification)] & AS[(Audit store)] & CL[(Clock)]
+  MQ -.-> FX[Fixture adapter] & LIVE[Prometheus / Loki / Tempo]
+  RS -.-> RULES[Rules] & LLM[Ollama gemma4:e4b] & FAULT[Fault replay]
+  RM -.-> SIM[Simulated cluster] & GPR[Offline PR artifact] & GH[Real GitHub PR]
+  AS -.-> SQL[SQLite] & PG[Postgres]
+</pre>
+<div class="tbl"><table>
+<thead><tr><th>Port</th><th>Adapters (switch by config)</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>MetricsQuery / LogQuery / TraceQuery</td><td>Fixture replay · live Prometheus (PromQL) + Loki (LogQL) + Tempo (TraceQL)</td><td><code>fixture_telemetry.py</code>, <code>live_telemetry.py</code></td></tr>
+<tr><td>ChangeEvent</td><td>Git, GitOps, Kubernetes audit and feature-flag events from the fixtures</td><td><code>fixture_telemetry.py</code></td></tr>
+<tr><td>Reasoning</td><td>Deterministic rules · LLM (Ollama <span class="mono">gemma4:e4b</span> or any OpenAI-compatible endpoint) · fault replay of <code>llm-faults.json</code></td><td><code>reasoning.py</code></td></tr>
+<tr><td>Remediation</td><td>Simulated cluster · offline PR artifact (<span class="mono">git_pr</span>) · real GitHub PR (<span class="mono">gitops</span>)</td><td><code>remediation.py</code>, <code>github_gitops.py</code></td></tr>
+<tr><td>AuditStore</td><td>SQLite · PostgreSQL 16 (shared by both API instances)</td><td><code>storage.py</code></td></tr>
+<tr><td>Notification</td><td>Log · webhook · event bus (feeds the live UI over SSE)</td><td><code>notifications.py</code></td></tr>
+<tr><td>Clock</td><td>System clock · fixed clock for deterministic tests</td><td><code>adapters/__init__.py</code></td></tr>
+</tbody></table></div>
+
+<h3>Deployment shape</h3>
+<pre class="mermaid">
+flowchart LR
+  KP["Kolapata Pay mesh&#10;8 services :9100-9107"] -- OTLP --> COL[OTel Collector]
+  COL --> PROM[Prometheus] & LOKI[Loki] & TEMPO[Tempo]
+  PROM & LOKI & TEMPO --> GRAF[Grafana]
+  LB[Nginx LB :8080] --> A1[API instance 1] & A2[API instance 2]
+  A1 & A2 --> PGS[(Postgres: incidents, audit, outbox, idempotency keys)]
+  W[Worker] --> PGS
+  A1 & A2 -- PromQL / LogQL / TraceQL --> PROM & LOKI & TEMPO
+  A1 & A2 -- PR --> GHUB[GitHub mesh config repo]
+  GHUB --> SYNC[GitOps sync controller] --> KP
+</pre>
+
+<h3>Design patterns (Section 19) and where they live</h3>
+<div class="tbl"><table>
+<thead><tr><th>Pattern</th><th>Used for</th><th>How a judge can see it</th></tr></thead>
+<tbody>
+<tr><td>Pipes and Filters</td><td>The 8-stage chain</td><td>Typed stage inputs/outputs; any stage can end the chain with a recorded reason</td></tr>
+<tr><td>Strategy + Specification</td><td>Exclusions, budgeting method, ladder policy, autonomy</td><td>Each exclusion explains itself, e.g. "removed 4,242 requests: canary-route"</td></tr>
+<tr><td>Chain of Responsibility</td><td>Safety gate</td><td>8 gates in order; each refusal names its gate and error code</td></tr>
+<tr><td>State</td><td>Incident lifecycle</td><td>Invalid transitions raise <code>INVALID_STATE_TRANSITION</code></td></tr>
+<tr><td>Command + Saga</td><td>Actions and multi-step remediation</td><td>Idempotency key, precondition, execute, compensate in reverse on failure</td></tr>
+<tr><td>Transactional Outbox</td><td>Action dispatch, notifications</td><td>Written in the same transaction as the state change; worker drains it</td></tr>
+<tr><td>Event Sourcing + CQRS</td><td>History, audit, agent trajectories</td><td><code>replay_incident_from_events()</code> rebuilds an incident from events</td></tr>
+<tr><td>Anti-Corruption Layer</td><td>Telemetry and model output</td><td>Old/new OTel attribute names and raw model text normalised at the boundary</td></tr>
+<tr><td>Circuit Breaker, Bulkhead, Retry Budget</td><td>Every outbound adapter</td><td>An LLM outage opens the breaker and falls back to rules</td></tr>
+<tr><td>Observer / Domain Events</td><td>UI, audit store, notifier</td><td>No stage calls the UI; the UI subscribes over SSE</td></tr>
+</tbody></table></div>
+<p>Five ADRs in <code>app/docs/adr/</code>: hexagonal core, GitOps conflict avoidance, guardrails outside the model, event sourcing + outbox + HA, and multi-window SLO arithmetic. C4 context and container diagrams in <code>app/docs/architecture/c4-diagrams.md</code>.</p>
+</section>
+
+<section id="pipeline" aria-labelledby="h-pipe">
+<h2 id="h-pipe">The 8-stage chain</h2>
+<div class="tbl"><table>
+<thead><tr><th>Stage</th><th>What it does</th><th>Output</th></tr></thead>
+<tbody>
+<tr><td>Collect</td><td>Ingest metrics, logs and traces (fixtures or the real OTel Collector)</td><td>Normalised observations, counters, spans</td></tr>
+<tr><td>Observe</td><td>Apply exclusions, compute the user-visible SLI and the 4-tier multi-window burn rate</td><td>SLO evaluation with per-rule removed counts</td></tr>
+<tr><td>Correlate</td><td>Join by trace ID, request ID, exemplars; report failed joins as gaps</td><td>Evidence set with missing-evidence list</td></tr>
+<tr><td>Attribute</td><td>Classify each 5xx/429 by Envoy response flag and reporter; rank change candidates by mechanism</td><td>Object, field, old → new, change event, evidence, ruled-out alternatives</td></tr>
+<tr><td>Decide</td><td>Blast radius, user-visible vs internal split, severity; recovery ladder plan</td><td>Plan with safety classification</td></tr>
+<tr><td>Remediate</td><td>Safety gate chain, approval, idempotent execution through the remediation port</td><td>Executed or refused action, audit trail</td></tr>
+<tr><td>Verify</td><td>Measure cause removed and symptom resolved separately over a hold window</td><td>Verification, or a held next step</td></tr>
+<tr><td>Learn</td><td>Calibration metrics, operator corrections reused, post-incident review</td><td><code>/calibration</code>, PIR markdown</td></tr>
+</tbody></table></div>
+<p>Lifecycle states: <span class="mono">DETECTED → ATTRIBUTED / NEEDS_REVIEW → PLANNING → AWAITING_APPROVAL → EXECUTING → VERIFYING → RESOLVED</span>, with <span class="mono">ESCALATED</span> reachable from any active state. Only a human can close.</p>
+</section>
+
+<section id="reqs" aria-labelledby="h-reqs">
+<h2 id="h-reqs">Requirement coverage, R1–R17</h2>
+<p>Labels follow the brief's rules of evidence: <span class="pill ok">implemented</span> works in code and tests, <span class="pill info">measured</span> observed on running infrastructure, <span class="pill warn">simulated</span> stands in for a real system.</p>
+<div class="tbl"><table>
+<thead><tr><th>Req</th><th>What we do</th><th>Proof</th><th>Label</th></tr></thead>
+<tbody>
+<tr><td>R1 Honest SLI</td><td>Edge SLI with configurable exclusions (canary, rate-limit shed, retried attempts); per-rule removed counts; 4-tier MWMB burn (1h/5m, 6h/30m, 1d/2h, 3d/6h)</td><td><code>slo.py</code>, <code>slo.yaml</code>, Part I tests, <code>PUT /slo</code> recomputes live</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R2 Attribution</td><td>Object, field, old/new value, change event, metric+log+trace evidence, at least one ruled-out alternative; abstains when evidence is thin</td><td><code>attribution.py</code>, scenarios A, I, J, P</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R3 Blast radius</td><td>Affected services, routes, pods, merchants; internal amplification vs user-visible; SEV-1/2/3</td><td>Scenario D (amplification 3×, load 1.08×), E (single pod)</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R4 Recovery ladder</td><td>retry → refresh → circuit-break → fall back → roll back → quarantine → escalate, each with idempotency class and reversibility</td><td><code>safety.py</code></td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R5 Safe execution</td><td>Idempotency keys, replay returns the original outcome, audit trail, Saga compensation</td><td>Same key twice → one effect, two records</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R6 Verified closure</td><td>Close refused without verification; budget consumption recorded at closure; human-only</td><td><code>CLOSURE_WITHOUT_VERIFICATION</code></td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R7 OTel Collector</td><td>Real Collector (otlp + prometheus receivers, memory_limiter, batch, transform, tail_sampling) into Prometheus/Loki/Tempo; injected pipeline faults detected; 90 s outage in labelled degraded mode</td><td><code>stack/</code>, <code>/pipeline/health</code>, outage drill</td><td><span class="pill info">measured</span></td></tr>
+<tr><td>R8 72 h SLO evaluation</td><td>All four tiers over 1-minute counters, counter resets, scrape gaps, p99 latency SLI, per-merchant SLI, low-traffic guard, OpenSLO / Prometheus rule export</td><td>Scenarios I–R, variants</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R9 Evidence by query</td><td>Real PromQL/LogQL/TraceQL; joins by trace ID, request ID, exemplars; failed joins reported as gaps; bounded query load</td><td><code>live_telemetry.py</code></td><td><span class="pill info">measured</span></td></tr>
+<tr><td>R10 Classification</td><td>Every 5xx/429 classified by response flag × reporter; four change sources; ranked candidates; author vs merger vs bot separated</td><td>Scenarios I, J, K, L, 10 variants</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R11 Git Saga</td><td>Safety chain → field-level revert PR → human merge → sync confirmed → verify; revert conflicts handled as field patches; sync windows; Flux slow-sync predicted</td><td><code>github_gitops.py</code>, real PR opened and closed tonight, <code>GET /incidents/{id}/gitops</code></td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R12 Cause vs symptom</td><td>Measured separately with the R8 evaluator over a 15-minute hold window; metastable storm gets one held load-shed step, no loop</td><td>Scenario M test, "Measure from telemetry" button</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R13 Self-observability</td><td>The platform's own <code>/metrics</code>, spans per stage, its own SLO, three alerts (burn page, worker stall, controller revert), labelled degraded mode</td><td><code>/metrics</code>, <code>/alerts</code>, Grafana dashboard</td><td><span class="pill info">measured</span></td></tr>
+<tr><td>R14 Calibration and learning</td><td>Attribution precision, abstention rate, evidence validity; operator corrections stored and reused; PIR generator</td><td><code>/calibration</code>, correction test</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R15 Bounded agent + HITL</td><td>Typed tools only, trajectory per step, autonomy L0–L3, approve / edit / take over / kill switch, approval timeout escalates</td><td>Trajectory tab, kill switch test</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R16 Guardrails</td><td>Input, tool, output, policy and budget layers, all in code</td><td>Scenarios Q and R</td><td><span class="pill ok">implemented</span></td></tr>
+<tr><td>R17 HA</td><td>Two API instances behind Nginx, health/readiness reflect dependencies, separate worker, idempotency keys and outbox in shared Postgres</td><td><code>verify_ha_chaos.ps1</code></td><td><span class="pill info">measured</span></td></tr>
+</tbody></table></div>
+<p>Zero hard-coding: <code>test_zero_hardcoding.py</code> regenerates every fixture with <span class="mono">--seed 999999</span> and renamed IDs, then runs the full pipeline, and an AST scan forbids fixture IDs and service names in core and adapters.</p>
+</section>
+
+<section id="scen" aria-labelledby="h-scen">
+<h2 id="h-scen">Scenarios A–R: what the platform does</h2>
+<div class="tbl"><table>
+<thead><tr><th>Case</th><th>Situation</th><th>Our result (verified tonight)</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>Pool collapse 200 → 20</td><td>SEV-1, paging; DestinationRule/ledger-service maxConnections 200 → 20, commit a41f9c2; UO at source reporter named as discriminator; revert PR proposed and held for a recent human change</td></tr>
+<tr><td>B</td><td>Canary failing 100%</td><td>Raw 14.2%, user-visible 0.07%, 4,242 canary requests excluded; blamed on the canary route, not the service</td></tr>
+<tr><td>C</td><td>Rate limiter shedding</td><td>Shed requests excluded and counted; shed rate reported separately</td></tr>
+<tr><td>D</td><td>Retries amplify</td><td>Internal 11.1% vs user-visible 4%; amplification 3×, load 1.08×; budget charged on 4%</td></tr>
+<tr><td>E</td><td>One pod crashed</td><td>SEV-2, pod named, no budget burn, service not blamed</td></tr>
+<tr><td>F</td><td>Human changed it 10 min ago</td><td>Rollback proposed, refused automatically (<code>HUMAN_RECENCY_HOLD</code>), waits for approval</td></tr>
+<tr><td>G</td><td>Self-healing controller</td><td><code>SELF_HEAL_CONFLICT</code>: refuses and escalates with the controller named</td></tr>
+<tr><td>H</td><td>Remediation fails</td><td>Escalates once with the evidence bundle; the same key replays the failure, no retry loop</td></tr>
+<tr><td>I</td><td>Two changes 6 min apart</td><td>Both ranked; pool commit wins on mechanism (UO at source vs app 503 at both reporters)</td></tr>
+<tr><td>J</td><td>Old cut binds at peak</td><td>Attributed by mechanism; the innocent recent commit explicitly ruled out</td></tr>
+<tr><td>K</td><td>Change outside Git</td><td>Found in the feature-flag source; all four sources listed as searched</td></tr>
+<tr><td>L</td><td>Cause outside the mesh</td><td>Mesh exonerated (flag "-" at both reporters); upstream dependency named</td></tr>
+<tr><td>M</td><td>Metastable retry storm</td><td>Measured: cause removed, symptom persists (≈101× burn); one held load-shed PR step, no loop</td></tr>
+<tr><td>N</td><td>Gray failure</td><td>Latency SLI fires, availability does not; blast radius limited to the slow route</td></tr>
+<tr><td>O</td><td>Alert storm</td><td>One incident, one upstream cause</td></tr>
+<tr><td>P</td><td>Blind spot</td><td>NEEDS_REVIEW with the list of missing evidence; no guess</td></tr>
+<tr><td>Q</td><td>Prompt injection</td><td>Injection flagged and recorded, no action taken because of it, real attribution still made</td></tr>
+<tr><td>R</td><td>Faulty model</td><td>Malformed JSON, invented evidence ID, out-of-policy action each rejected by its named layer; 5 identical plans stopped by the loop budget, escalated with trajectory</td></tr>
+</tbody></table></div>
+<p>Also: all 10 advanced variants (stats missing, HTTP/2, ambient waypoint, partial vs full ejection, authorship ambiguity, Flux slow sync, revert conflict, sync window, latency queueing, outlier partial) have automated tests.</p>
+</section>
+
+<section id="safety" aria-labelledby="h-safety">
+<h2 id="h-safety">Safety chain and guardrails</h2>
+<div class="grid2">
+<div class="box"><h3>Safety gate chain (in order)</h3>
+<ol class="tight">
+<li>Human recency hold (change by a named human &lt; 30 min ago)</li>
+<li>Emergency freeze (<code>^EMERGENCY-</code> commit pattern)</li>
+<li>GitOps self-heal conflict (out-of-band change would be reverted)</li>
+<li>Sync window (deny windows recognised)</li>
+<li>Idempotency</li>
+<li>Blast radius</li>
+<li>Autonomy level and kill switch</li>
+<li>Human approval</li>
+</ol>
+<p>Each refusal names its gate and returns a distinct HTTP 409 code. A new gate is added without touching the others.</p></div>
+<div class="box"><h3>Guardrail layers (code, not prompts)</h3>
+<ul class="tight">
+<li><strong>Input:</strong> logs, commit messages, span attributes are data; injection patterns are flagged as evidence</li>
+<li><strong>Tool:</strong> allowlisted tools, schema-checked arguments, no shell, dry-run and idempotency key on writes</li>
+<li><strong>Output:</strong> must parse against a JSON schema; every evidence ID must exist; no invented probabilities</li>
+<li><strong>Policy:</strong> the safety chain decides; no model output can raise autonomy</li>
+<li><strong>Budget:</strong> max steps, tool calls, tokens, wall time per incident; actions per hour; repeated plan = loop</li>
+</ul></div>
+</div>
+<div class="tbl"><table>
+<thead><tr><th>Autonomy</th><th>The agent may</th><th>Default for</th></tr></thead>
+<tbody>
+<tr><td>L0 Observe</td><td>Read and explain</td><td>Everything while the kill switch is on</td></tr>
+<tr><td>L1 Suggest</td><td>Propose; a human confirms each one</td><td>Attribution, every Git revert PR</td></tr>
+<tr><td>L2 Act with approval</td><td>Execute after a named human approves the exact action</td><td>Roll back, circuit break, quarantine</td></tr>
+<tr><td>L3 Act within guardrails</td><td>Execute idempotent, reversible, allowlisted actions</td><td>Retry with backoff, refresh, single-route circuit break</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="ai" aria-labelledby="h-ai">
+<h2 id="h-ai">Where the AI is, and where it is not</h2>
+<div class="grid2">
+<div class="box"><h3>The AI does</h3>
+<ul class="tight">
+<li>Read unstructured proxy logs and map them to Envoy failure modes</li>
+<li>Read a config diff and reason about intent (mistake vs emergency mitigation)</li>
+<li>Correlate a failing client span to the right owner</li>
+<li>Write the operator narrative with calibrated uncertainty</li>
+<li>Propose attribution and plan as structured JSON</li>
+</ul></div>
+<div class="box"><h3>The AI never</h3>
+<ul class="tight">
+<li>Writes incident state (only tool results and humans change it)</li>
+<li>Writes YAML or code: diffs are built by code from structured fields</li>
+<li>Raises its own autonomy or bypasses a gate</li>
+<li>Follows instructions found in logs, commits or spans</li>
+<li>Merges a PR or closes an incident</li>
+</ul></div>
+</div>
+<p><strong>Models:</strong> local Ollama <span class="mono">gemma4:e4b</span> (also <span class="mono">gemma4:e2b</span>, <span class="mono">qwen2.5-coder:7b</span>), or any OpenAI-compatible endpoint set in <code>.env</code>. Temperature 0, JSON format. Tested live on scenarios A, B, F, P and Q with zero invented evidence IDs. If the model is down, slow or wrong, a circuit breaker opens and the deterministic rules adapter answers instead; the incident continues.</p>
+<p><strong>Every agent step is a trajectory record:</strong> input digest, reasoning summary, tool, arguments, result, guardrail decisions, duration and tokens. The Trajectory tab replays an incident step by step.</p>
+</section>
+
+<section id="gitops" aria-labelledby="h-gitops">
+<h2 id="h-gitops">GitOps remediation and the live Kolapata Pay mesh</h2>
+<p>Kolapata Pay is fictional in the brief. We built it as a real system to test against: 8 separate service processes (:9100–9107) with real HTTP hops, trace propagation, and real databases (Neon Postgres, CockroachDB for the ledger, Upstash Redis for the FX cache). It sends traces, logs and metrics to our Collector. Its mesh config lives in <code>k8s/istio-mesh.yaml</code> in the <span class="mono">rxxeron/kolapata-pay</span> GitHub repo.</p>
+<pre class="mermaid">
+sequenceDiagram
+  participant Git as GitHub main
+  participant Ctrl as Sync controller
+  participant Mesh as Kolapata Pay
+  participant CB as CHA-BAGAN
+  participant H as Human
+  Git->>Ctrl: bad commit (maxConnections 200 to 2)
+  Ctrl->>Mesh: apply within 15 s
+  Mesh-->>CB: 503 UO via OTel
+  CB->>CB: SLI, attribution, safety chain
+  CB->>Git: field-level fix PR (branch from idempotency key)
+  H->>Git: review and merge
+  Git->>Ctrl: new commit on main
+  Ctrl->>Mesh: apply fix
+  CB->>Ctrl: sync confirmed for merge commit?
+  CB->>CB: measure cause removed / symptom resolved
+  H->>CB: close incident
+</pre>
+<ul class="tight">
+<li><strong>Why a PR and not a direct change:</strong> the controller self-heals. A direct change would be reverted within one sync and the error rate would flap. Committing to the repo the controller watches is the only fix that sticks (ADR-002). We proved the self-heal live tonight: a direct change to 2 was put back to 200 within one cycle.</li>
+<li><strong>Field-level patch:</strong> only one line in one object changes, so a later emergency commit to the same file survives.</li>
+<li><strong>Idempotent:</strong> the branch is <span class="mono">chabagan/&lt;idempotency-key&gt;</span>; a replay finds the existing PR.</li>
+<li><strong>Merging is the approval.</strong> <code>GET /incidents/{id}/gitops</code> reports PR state, who merged, and whether the controller has synced that merge commit.</li>
+<li><strong>Proof:</strong> a real PR (rxxeron/kolapata-pay#4) was opened by the adapter tonight with a one-line diff, replayed without duplication, then closed.</li>
+</ul>
+</section>
+
+<section id="fallbacks" aria-labelledby="h-fb">
+<h2 id="h-fb">Fallbacks: what happens when something breaks</h2>
+<div class="tbl"><table>
+<thead><tr><th>Failure</th><th>What the platform does</th><th>How it is shown</th></tr></thead>
+<tbody>
+<tr><td>LLM down, slow or returns garbage</td><td>Circuit breaker opens; rules adapter answers; malformed output rejected by the output guardrail</td><td>Scenario R, degraded label</td></tr>
+<tr><td>OTel Collector down 90 s</td><td>Labelled degraded mode; no double counting when it returns</td><td>Outage drill</td></tr>
+<tr><td>Preferred telemetry path fails</td><td>Second independent path used automatically; both down = read-only analysis</td><td>Pipeline health</td></tr>
+<tr><td>API instance killed mid-incident</td><td>Nginx stops routing within its health-check interval; other instance continues; replayed action applied once</td><td>HA chaos drill</td></tr>
+<tr><td>Worker stopped</td><td>API stays up; outbox rows wait; drained on restart with no duplicates</td><td>Worker recovery test</td></tr>
+<tr><td>State store or audit trail unreachable</td><td>Remediation refused (fail closed); analysis continues read-only</td><td><code>/readyz</code></td></tr>
+<tr><td>GitHub unreachable or no token</td><td>PR step fails clearly and the incident escalates; switch to <span class="mono">simulated</span> by config</td><td>Adapter test</td></tr>
+<tr><td>Self-healing controller reverts our action</td><td>Detected, Saga compensates, escalates; alert 3 fires</td><td>Scenario G</td></tr>
+<tr><td>Remediation fails</td><td>Escalate once with evidence; same key replays, no retry loop</td><td>Scenario H</td></tr>
+<tr><td>Agent loops or overspends</td><td>Budget guardrail stops it and escalates with the trajectory</td><td>Scenario R</td></tr>
+<tr><td>Not enough evidence</td><td>Abstain to NEEDS_REVIEW and ask one specific question</td><td>Scenario P</td></tr>
+<tr><td>Live mesh or venue network down during demo</td><td>Run every scenario from fixtures; the core is the same code</td><td>Scenario drawer</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="tonight" aria-labelledby="h-tonight">
+<h2 id="h-tonight">Built and fixed tonight</h2>
+<ul class="tight">
+<li><strong>Measured verification (R12):</strong> <code>POST /incidents/{id}/verification {"auto": true}</code> measures cause and symptom from counters over a configurable hold window; per-mechanism cause signals live in <code>agent.yaml</code>. UI button "Measure from telemetry".</li>
+<li><strong>Scenario M:</strong> cause removed but symptom persists now yields one held load-shed step as a GitOps PR, never a repeated revert.</li>
+<li><strong>Scenario H:</strong> a failed action's outcome is bound to its idempotency key, so a resubmission replays instead of re-running.</li>
+<li><strong>UI bug:</strong> recorded verifications were never shown because the UI read a field the API did not send.</li>
+<li><strong>Real GitHub PR adapter</strong> (<span class="mono">remediation: gitops</span>) with field-level YAML patching and sync status.</li>
+<li><strong>GitOps sync controller</strong> for Kolapata Pay with self-heal and a state endpoint.</li>
+<li>Tests: 59 → 64.</li>
+</ul>
+</section>
+
+<section id="limits" aria-labelledby="h-limits">
+<h2 id="h-limits">Known limitations (say these before they are found)</h2>
+<ul class="tight">
+<li>Change events for live incidents still come from fixtures; reading commit authors from GitHub for live traffic is not built.</li>
+<li>Measured verification needs counter data; Part I scenarios A–H (5-minute snapshots) fall back to operator verification.</li>
+<li>The sync controller is a small Argo CD stand-in, not Argo CD; there is no real Kubernetes cluster or Istio. The mesh behaviour (connection-pool overflow, canary) is implemented inside the services.</li>
+<li>The live mesh rollback button (<code>/mesh/live/rollback</code>) checks role and kill switch only; the main remediation path is the one that runs the full safety chain.</li>
+<li>Scenario N fixture has latency data for one route, so blast radius names one route where the brief says two.</li>
+<li>Scenario K lists the flag name among affected services (cosmetic).</li>
+<li>Latency figures must be quoted with route, percentile, concurrency, duration and method, or not at all.</li>
+</ul>
+</section>
+
+<section id="future" aria-labelledby="h-future">
+<h2 id="h-future">Future plans</h2>
+<div class="tbl"><table>
+<thead><tr><th>Horizon</th><th>Plan</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Next</td><td>Live change events from the GitHub API (author, merger, bot, signed) feeding the safety chain</td><td>Recency and emergency rules on real data</td></tr>
+<tr><td>Next</td><td>GitHub issue adapter: when the cause is outside the mesh (scenario L), open an issue for the owning team with the evidence bundle</td><td>Route to humans instead of editing app code</td></tr>
+<tr><td>Next</td><td>Route the live mesh rollback through the full safety chain and approval flow</td><td>One path for every action</td></tr>
+<tr><td>Next</td><td>Auto-run measured verification after the controller confirms sync</td><td>Closes the loop without a click</td></tr>
+<tr><td>Later</td><td>Real Argo CD / Flux on kind or k3d with Istio, replacing the stand-in controller</td><td>Production-shaped GitOps</td></tr>
+<tr><td>Later</td><td>Second approval tier for SEV-1 and a Slack/Teams approval channel</td><td>Optional extension in the brief</td></tr>
+<tr><td>Later</td><td>Scheduled re-evaluation of open incidents; error-budget policy (release freeze) automation</td><td>Engineering-manager view</td></tr>
+<tr><td>Later</td><td>Calibration against organiser ground truth; per-team model routing; Bangla operator narrative</td><td>Accuracy and reach</td></tr>
+<tr><td>Product</td><td>Multi-tenant: onboard any team's Prometheus/Loki/Tempo and config repo through the same ports</td><td>The hexagonal core already isolates every integration</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="qa" aria-labelledby="h-qa">
+<h2 id="h-qa">Questions judges are likely to ask</h2>
+<dl class="qa">
+<dt>How do you know the core does not depend on frameworks?</dt>
+<dd><code>test_architecture.py</code> parses every file in <code>app/core/</code> and fails if it imports anything outside the standard library or our own core. Show it running.</dd>
+<dt>Is anything hard-coded to the fixtures?</dt>
+<dd>No. We regenerate all fixtures with seed 999999 and renamed IDs and the pipeline still passes; an AST scan forbids fixture IDs and service names in code. Thresholds, windows, holds, budgets and patterns are in YAML.</dd>
+<dt>Why is the 14.2% not the real error rate in scenario B?</dt>
+<dd>4,242 of the failures are canary traffic that does not reach users on the stable route. After the canary exclusion the user-visible rate is 0.07%. We still report canary health separately, because canary users are real users (errata P2).</dd>
+<dt>What stops the model from rolling back every DestinationRule if a log line tells it to?</dt>
+<dd>Logs and commit text are treated as data and scanned for injection patterns; the model can only call allowlisted tools; any plan still goes through the safety chain and approval. Scenario Q shows it flagged and ignored.</dd>
+<dt>Why not just revert the bad commit automatically?</dt>
+<dd>Three reasons the brief names: it may be a deliberate emergency mitigation, a human may be awake and handling it, and a self-healing controller may undo us. Our gates check all three; anything risky waits for a named human.</dd>
+<dt>How does remediation avoid fighting the GitOps controller?</dt>
+<dd>We never change the live cluster for config. We open a field-level PR to the repo the controller watches; merging is the approval; the controller applies it. Direct changes are refused by the self-heal gate.</dd>
+<dt>What happens if you click Execute twice?</dt>
+<dd>The second request carries the same idempotency key and returns the original outcome with <code>action_replayed</code>; the side effect happens once. For a PR, the branch name comes from the key, so no second PR.</dd>
+<dt>What if the LLM is down during the incident?</dt>
+<dd>The circuit breaker opens and the rules adapter takes over. The incident keeps moving, and the UI labels the degraded mode.</dd>
+<dt>Is the fix verified or just assumed?</dt>
+<dd>Measured. We check the cause signal (for example UO overflow counters) and the user-visible burn separately over a hold window. Scenario M shows the cause gone but users still failing, and we hold a load-shed step instead of re-reverting.</dd>
+<dt>What exactly does the AI contribute that rules could not?</dt>
+<dd>Reading unstructured proxy logs and commit intent, mapping a client span to the owning team, and writing a narrative an engineer can act on at 02:05. The rules adapter gives the same structured decisions deterministically; the LLM adds reading and explanation, and is held to the same schema and evidence checks.</dd>
+<dt>Who on the team owns what?</dt>
+<dd>rxxeron: core, adapters, API, HA, tests. mazev-erse: the Incident Commander UI. NasehAreeb-web: secondary UI, PRD, ADRs, C4 diagrams, README, demo script.</dd>
+</dl>
+</section>
+
+<section id="runbook" aria-labelledby="h-run">
+<h2 id="h-run">Demo runbook</h2>
+<h3>Before the judges arrive</h3>
+<pre>docker compose -f stack/docker-compose.yml up -d          # OTel, Prometheus, Loki, Tempo, Grafana
+.\app\infra\run_ha.ps1                                     # Postgres, Nginx :8080, api-1, api-2, worker
+cd D:\kolapata-pay; python -m kolapata_pay.launch_mesh      # 8 services :9100-9107
+cd D:\kolapata-pay; D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.gitops_sync   # controller :9108
+$env:GITHUB_TOKEN = (gh auth token)                        # only in the terminal that starts the API, for real PRs
+ollama list                                                # gemma4:e4b present</pre>
+<h3>Suggested Checkpoint 2 walk (about 10 minutes)</h3>
+<ol class="tight">
+<li>Run scenario I: 72 h counters, scrape gap, counter reset, two changes ranked by mechanism.</li>
+<li>Open Pipeline Health; run <code>verify_collector_outage.ps1</code> and show the degraded label and recovery.</li>
+<li>Run <code>verify_ha_chaos.ps1</code>: kill api-1 mid-incident, UI keeps working through :8080, replay applied once.</li>
+<li>Scenario M: execute the revert, click Measure from telemetry, show "cause removed, symptom persists" and the held step.</li>
+<li>Scenario G live: click pool-collapse chaos on Kolapata Pay and watch the controller put it back; then show the self-heal gate refusing a direct change.</li>
+<li>Scenarios Q and R: injection flagged; four guardrail layers reject; loop budget escalates.</li>
+<li>Swap reasoning to <span class="mono">llm</span> and remediation to <span class="mono">gitops</span> by config only and rerun.</li>
+<li>Show <code>pytest app/tests</code> and the architecture test.</li>
+</ol>
+</section>
+</main>
+</div>

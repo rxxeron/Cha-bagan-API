@@ -84,6 +84,7 @@ export type IncidentStatus =
   | 'EXECUTING'
   | 'VERIFYING'
   | 'RESOLVED'
+  | 'DISMISSED'
   | 'NEEDS_REVIEW'
   | 'ESCALATED';
 
@@ -316,6 +317,8 @@ export interface TrajectoryStep {
   tokens_used?: number;
   duration_ms?: number;
   fault_code?: string | null;
+  reasoning_summary?: string | null;
+  model_output?: string | null;
 }
 
 export interface TrajectoryBudget {

@@ -127,7 +127,7 @@ class LiveMeshTelemetryAdapter(LiveStackTelemetryAdapter):
         if not self.gitops_base_url:
             return {}
         try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
+            with httpx.Client(timeout=max(self.timeout_seconds, 20.0)) as client:
                 resp = client.get(f"{self.gitops_base_url}{path}")
                 resp.raise_for_status()
                 self._mark_healthy("gitops")
@@ -145,7 +145,15 @@ class LiveMeshTelemetryAdapter(LiveStackTelemetryAdapter):
         payload = self._gitops_get("/gitops/changes")
         repo = str(payload.get("repo", ""))
         records: List[ChangeRecord] = []
+        # The controller lists commits newest first. Only the latest change to an object's field
+        # can explain its current value; older ones were superseded (e.g. a bad change, its fix,
+        # then the same bad change again) and must not be offered as the cause.
+        seen_fields: set = set()
         for item in payload.get("changes") or []:
+            field_key = (item.get("object_kind"), item.get("object_name"), item.get("field"))
+            if field_key in seen_fields:
+                continue
+            seen_fields.add(field_key)
             rec = ChangeRecord(
                 id=f"{str(item.get('sha', ''))[:7]}:{item.get('object_name', '')}:{item.get('field', '')}",
                 source="git",

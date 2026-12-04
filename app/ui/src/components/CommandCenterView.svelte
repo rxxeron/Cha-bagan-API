@@ -112,7 +112,7 @@
     return { title: 'Engineering Governance', accent: 'text-sky-300 border-sky-400/35 bg-sky-400/10' };
   });
 
-  const activeIncidents = $derived(incidents.filter((i) => i.status !== 'RESOLVED'));
+  const activeIncidents = $derived(incidents.filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED'));
   const pendingApprovals = $derived(incidents.filter((i) => i.status === 'AWAITING_APPROVAL'));
   const sev1Count = $derived(activeIncidents.filter((i) => i.severity === 'SEV-1').length);
   const firingAlerts = $derived(alerts.filter((a) => a.status === 'firing'));
@@ -139,7 +139,7 @@
       if (found) return found;
     }
     if (selectedServiceSlug) {
-      const svcActive = serviceIncidents(selectedServiceSlug).filter((i) => i.status !== 'RESOLVED');
+      const svcActive = serviceIncidents(selectedServiceSlug).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
       if (svcActive[0]) return svcActive[0];
       return null;
     }
@@ -149,7 +149,7 @@
   const fleetStatuses = $derived.by((): Record<string, 'fault' | 'affected' | 'healthy' | 'muted'> => {
     const map: Record<string, 'fault' | 'affected' | 'healthy' | 'muted'> = {};
     for (const svc of services) {
-      const list = serviceIncidents(svc.name).filter((i) => i.status !== 'RESOLVED');
+      const list = serviceIncidents(svc.name).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
       if (list.some((i) => i.severity === 'SEV-1' || i.attribution?.object_name === svc.name)) {
         map[svc.name] = 'fault';
       } else if (list.length > 0) {
@@ -162,7 +162,7 @@
   });
 
   const reportedServicesCount = $derived(
-    services.filter((s) => serviceIncidents(s.name).some((i) => i.status !== 'RESOLVED')).length
+    services.filter((s) => serviceIncidents(s.name).some((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED')).length
   );
   const healthyServicesCount = $derived(Math.max(0, services.length - reportedServicesCount));
 
@@ -177,7 +177,7 @@
       return;
     }
     onSelectServiceSlug?.(name);
-    const svcActive = serviceIncidents(name).filter((i) => i.status !== 'RESOLVED');
+    const svcActive = serviceIncidents(name).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
     focusedMeshIncidentId = svcActive[0]?.id ?? 'FLEET';
   }
 
@@ -199,7 +199,7 @@
 
   function serviceMetrics(name: string) {
     const list = serviceIncidents(name);
-    const active = list.filter((i) => i.status !== 'RESOLVED');
+    const active = list.filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
     const primaryList = active.filter((i) => i.service === name);
     const latest = primaryList[0] ?? active[0] ?? list[0];
     const isDirectTarget = Boolean(latest && latest.service === name);

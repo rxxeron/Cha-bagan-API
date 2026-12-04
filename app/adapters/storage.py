@@ -680,6 +680,37 @@ class SQLAlchemyAuditStore:
                 for r in rows
             ]
 
+    def list_audit_events(
+        self,
+        limit: int = 200,
+        actor: Optional[str] = None,
+        event_type: Optional[str] = None,
+        incident_id: Optional[str] = None,
+    ) -> List[AuditEvent]:
+        """Newest-first audit events across all incidents (read-only projection)."""
+        with self._session() as session:
+            stmt = select(AuditEventRow)
+            if actor:
+                stmt = stmt.where(AuditEventRow.actor == actor)
+            if event_type:
+                stmt = stmt.where(AuditEventRow.event_type == event_type)
+            if incident_id:
+                stmt = stmt.where(AuditEventRow.incident_id == incident_id)
+            rows = session.scalars(stmt.order_by(AuditEventRow.seq.desc()).limit(max(1, min(limit, 1000)))).all()
+            return [
+                AuditEvent(
+                    id=r.id,
+                    entity_id=r.entity_id,
+                    incident_id=r.incident_id,
+                    event_type=AuditEventType(r.event_type),
+                    timestamp=r.timestamp,
+                    actor=r.actor,
+                    summary=r.summary,
+                    details=json.loads(r.details_json or "{}"),
+                )
+                for r in rows
+            ]
+
     def save_error_budget_state(self, service: str, state: Dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).isoformat()
         blob = json.dumps(state, default=_json_default)

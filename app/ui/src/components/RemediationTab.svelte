@@ -36,6 +36,7 @@
     onVerify: (causeRemoved: boolean, symptomResolved: boolean, notes: string) => Promise<void>;
     onMeasureVerify?: () => Promise<void>;
     onCloseIncident: (summary: string) => Promise<void>;
+    onDismissIncident?: (reason: string) => Promise<void>;
     busy: boolean;
   }
 
@@ -48,6 +49,7 @@
     onVerify,
     onMeasureVerify,
     onCloseIncident,
+    onDismissIncident,
     busy,
   }: Props = $props();
 
@@ -114,7 +116,8 @@
       incident.status === 'RESOLVED'
   );
   const isVerified = $derived(Boolean(incident.verification?.verified) || incident.status === 'RESOLVED');
-  const isClosed = $derived(incident.status === 'RESOLVED');
+  const isClosed = $derived(incident.status === 'RESOLVED' || incident.status === 'DISMISSED');
+  let dismissReason = $state('');
 
   const currentStep = $derived.by((): number => {
     if (!plan) return 1;
@@ -627,6 +630,34 @@
         >
           {isClosed ? 'Incident Closed' : 'Close Incident (Human-Only)'}
         </button>
+        {#if onDismissIncident && !isClosed}
+          <div class="mt-4 space-y-2 border-t border-white/10 pt-3">
+            <p class="text-xs text-stone-400">
+              Not a real incident? Dismiss it without remediation (false alarm, duplicate, test). It leaves the active
+              list; its history stays in the audit trail.
+            </p>
+            <label class="sr-only" for="dismiss-reason">Reason for dismissing</label>
+            <input
+              id="dismiss-reason"
+              type="text"
+              bind:value={dismissReason}
+              disabled={busy}
+              placeholder="Reason (required), e.g. duplicate of a test run"
+              class="w-full rounded-xl border border-white/10 bg-[#060908] px-3 py-2 text-xs text-stone-100 outline-none focus:border-amber-400 disabled:opacity-50"
+            />
+            <button
+              type="button"
+              disabled={busy || dismissReason.trim().length < 3}
+              onclick={() => onDismissIncident?.(dismissReason.trim())}
+              class="w-full rounded-xl border border-amber-400/45 bg-amber-400/10 px-3 py-2 text-xs font-bold text-amber-200 transition-colors duration-200 hover:bg-amber-400/20 disabled:opacity-40"
+            >
+              Dismiss incident (Human-Only)
+            </button>
+          </div>
+        {/if}
+        {#if incident.status === 'DISMISSED'}
+          <p class="mt-3 text-xs text-amber-200">This incident was dismissed by a human. Its history is kept.</p>
+        {/if}
       </section>
     </div>
   {/if}

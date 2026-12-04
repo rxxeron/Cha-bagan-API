@@ -37,6 +37,7 @@ from app.api.schemas import (
     AutonomyUpdateRequest,
     ClosureRequest,
     CreatePlanRequest,
+    DismissRequest,
     ExecuteActionRequest,
     GitOpsMergeRequest,
     IncidentPatchRequest,
@@ -887,7 +888,7 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
     firing_burn_incidents = [
         inc.id
         for inc in incidents
-        if inc.status != IncidentStatus.RESOLVED
+        if inc.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED)
         and inc.slo_evaluation is not None
         and inc.slo_evaluation.paging
     ]
@@ -956,7 +957,7 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
     # Alert 3: Self-heal controller revert conflict (Scenario G)
     self_heal_incidents: List[str] = []
     for inc in incidents:
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
             continue
         has_conflict = any(
             v.error_code == ErrorCode.SELF_HEAL_CONFLICT for v in inc.guardrail_verdicts
@@ -1279,6 +1280,72 @@ def _render_prometheus_metrics(request: Request, container: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _live_watch_tick(fastapi_app: FastAPI) -> Optional[str]:
+    """One pass of the live-mesh watcher. Returns the new incident ID, if one was opened.
+
+    It only detects: it opens an incident when the tier-1 page condition from slo.yaml is met
+    on live Prometheus data, and only if no live incident for that service is still open.
+    Approving, executing and merging stay with humans.
+    """
+    container = getattr(fastapi_app.state, "container", None)
+    if container is None:
+        return None
+    cfg_mgr = _get_config_manager(container)
+    if str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "")).lower() != "mesh":
+        return None
+    service = _default_service(container)
+    slo = cfg_mgr.get_slo(service)
+    store = _get_store(container)
+    for inc in store.list_incidents(service=service):
+        if inc.scenario == "live-mesh" and inc.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
+            return None
+    ladder = list(slo.burn_rate_ladder or [])
+    if not ladder:
+        return None
+    page = min(ladder, key=lambda w: w.tier)
+    window = f"{max(1, int(page.short_minutes))}m"
+    mesh = getattr(container, "mesh_telemetry", None)
+    if mesh is None:
+        return None
+    base = f'istio_requests_total{{reporter="destination",destination_service="{service}"'
+    query = (
+        f'sum(increase({base},response_code=~"5.."}}[{window}])) / '
+        f"sum(increase({base}}}[{window}]))"
+    )
+    try:
+        payload = mesh._http_get_json(f"{mesh.prometheus_url}/api/v1/query", params={"query": query})
+        result = (payload.get("data") or {}).get("result") or []
+        error_rate = float(result[0]["value"][1]) if result else 0.0
+    except Exception as exc:  # telemetry down: the watcher waits, it never guesses
+        logger.warning("live watch: query failed: %s", exc)
+        return None
+    threshold = (1.0 - slo.objective) * page.factor
+    firing = error_rate == error_rate and error_rate > threshold
+    if hasattr(container, "record_activity"):
+        container.record_activity(
+            {
+                "at": datetime.now(timezone.utc).isoformat(),
+                "kind": "watch_check",
+                "service": service,
+                "actor": "live-watch",
+                "text": (
+                    f"{service}: {error_rate:.2%} errors over {window} "
+                    f"({'above' if firing else 'below'} the {threshold:.2%} page threshold)"
+                ),
+                "firing": firing,
+            }
+        )
+    if not firing:  # NaN or below page
+        return None
+    pipeline = _get_pipeline(container)
+    inc = pipeline.detect_and_process(service=service, slo_config=slo, scenario="live-mesh", actor="live-watch")
+    fastapi_app.state.event_broker.publish(
+        "scenario_completed", {"scenario_id": "live-mesh", "incident_id": inc.id, "source": "live-watch"}
+    )
+    logger.info("live watch: opened %s (error rate %.4f over %s)", inc.id, error_rate, window)
+    return inc.id
+
+
 def create_app(
     container: Any = None,
     config_dir: Optional[str | Path] = None,
@@ -1297,7 +1364,28 @@ def create_app(
                 )
             except Exception as exc:
                 logger.warning("Deferred runtime container init: %s", exc)
-        yield
+        watch_task: Optional[asyncio.Task[None]] = None
+        interval = float(os.environ.get("LIVE_WATCH_INTERVAL_SECONDS", "0") or 0)
+        container_ = getattr(fastapi_app.state, "container", None)
+        if interval > 0 and container_ is not None:
+            if hasattr(container_, "swap_adapters"):
+                container_.swap_adapters({"telemetry": "mesh"})
+
+            async def _watch_loop() -> None:
+                while True:
+                    try:
+                        await asyncio.to_thread(_live_watch_tick, fastapi_app)
+                    except Exception as exc:  # keep watching
+                        logger.warning("live watch tick failed: %s", exc)
+                    await asyncio.sleep(interval)
+
+            watch_task = asyncio.create_task(_watch_loop())
+            logger.info("live watch: every %.0fs on the live mesh", interval)
+        try:
+            yield
+        finally:
+            if watch_task is not None:
+                watch_task.cancel()
 
     api = FastAPI(
         title="CHA-BAGAN OPS AI",
@@ -2062,6 +2150,18 @@ def create_app(
         )
         return serialize_domain(result)
 
+    @api.post("/incidents/{incident_id}/dismiss")
+    def post_dismiss(request: Request, incident_id: str, body: DismissRequest) -> Dict[str, Any]:
+        """Human-only: end an incident without remediation. Nothing is deleted from history."""
+        actor, role, is_human = resolve_actor(request, body_actor=body.actor)
+        require_permission(role, "close", human_only=True)
+        container = _get_container(request)
+        inc = _get_pipeline(container).dismiss_incident(
+            incident_id=incident_id, actor=actor, reason=body.reason, is_human=is_human
+        )
+        _emit_sse(request, "incident_dismissed", {"incident_id": inc.id, "actor": actor})
+        return _serialize_incident(inc, container)
+
     @api.post("/incidents/{incident_id}/closure")
     def post_closure(
         request: Request, incident_id: str, body: ClosureRequest
@@ -2255,13 +2355,27 @@ def create_app(
                 container.set_fault_id(effective_fault)
             cfg_mgr = _get_config_manager(container)
             slo_cfg = cfg_mgr.get_slo(effective_service) if cfg_mgr else None
-            pipeline = _get_pipeline(container)
-            inc = pipeline.detect_and_process(
-                service=effective_service,
-                slo_config=slo_cfg,
-                scenario=scenario_id,
-                actor="auto-agent",
+            # A recorded scenario is always analysed from its fixture, even while the
+            # operator has switched telemetry to a live source; restore it afterwards.
+            active_tel = (
+                str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
+                if cfg_mgr is not None
+                else "fixture"
             )
+            swapped = active_tel != "fixture" and hasattr(container, "swap_adapters")
+            if swapped:
+                container.swap_adapters({"telemetry": "fixture"})
+            try:
+                pipeline = _get_pipeline(container)
+                inc = pipeline.detect_and_process(
+                    service=effective_service,
+                    slo_config=slo_cfg,
+                    scenario=scenario_id,
+                    actor="auto-agent",
+                )
+            finally:
+                if swapped:
+                    container.swap_adapters({"telemetry": active_tel})
 
         _emit_sse(
             request,
@@ -2395,7 +2509,7 @@ def create_app(
             supported_models.insert(0, active_model)
 
         incidents = store.list_incidents()
-        active = [i for i in incidents if i.status != IncidentStatus.RESOLVED]
+        active = [i for i in incidents if i.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED)]
         return {
             "reasoning_adapter": agent_cfg.reasoning_adapter,
             "llm_model": active_model,
@@ -2909,6 +3023,146 @@ def create_app(
                 status_code=502,
                 detail={"error": "TARGET_MESH_UNREACHABLE", "message": str(exc)},
             ) from exc
+
+    # -----------------------------------------------------------------------
+    # 3c. Operator views: audit log, changes, logs, per-service charts
+    # -----------------------------------------------------------------------
+
+    @api.post("/assistant/chat")
+    def assistant_chat(request: Request, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Read-only Q&A over the platform's data, with cited sources. It cannot take actions."""
+        from app.adapters.assistant import build_assistant
+
+        resolve_actor(request)
+        question = str((body or {}).get("question", "")).strip()
+        if not question or len(question) > 1000:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "Ask a question of 1 to 1000 characters.")
+        container = _get_container(request)
+        assistant = build_assistant(container)
+        result = assistant.ask(question) if assistant is not None else {"answer": "Assistant unavailable.", "sources": []}
+        if hasattr(container, "record_activity"):
+            container.record_activity(
+                {
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "kind": "assistant_answer",
+                    "actor": f"assistant:{result.get('model') or result.get('mode')}",
+                    "text": f"Q: {question[:120]} -> {len(result.get('sources', []))} sources, mode {result.get('mode')}",
+                }
+            )
+        return {"question": question, **result}
+
+    @api.get("/agent/activity")
+    def get_agent_activity(
+        request: Request,
+        after: int = Query(default=0, ge=0),
+        limit: int = Query(default=200, ge=1, le=400),
+    ) -> Dict[str, Any]:
+        """Live agent activity: stages, recorded steps, model calls, watcher checks (newest last)."""
+        container = _get_container(request)
+        items = container.activity_since(after, limit) if hasattr(container, "activity_since") else []
+        return {"items": items, "last_seq": items[-1]["seq"] if items else after}
+
+    @api.get("/audit-log")
+    def get_audit_log(
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=1000),
+        actor: Optional[str] = Query(default=None),
+        event_type: Optional[str] = Query(default=None),
+        incident_id: Optional[str] = Query(default=None),
+    ) -> Dict[str, Any]:
+        """Every audit event across all incidents, newest first (read-only)."""
+        store = _get_store(_get_container(request))
+        if not hasattr(store, "list_audit_events"):
+            return {"events": [], "count": 0}
+        events = store.list_audit_events(limit=limit, actor=actor, event_type=event_type, incident_id=incident_id)
+        return {"events": [serialize_domain(e) for e in events], "count": len(events)}
+
+    @api.get("/changes")
+    def get_changes(request: Request) -> Dict[str, Any]:
+        """Mesh config change history, GitOps controller syncs, and config-repo pull requests."""
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None)
+        state = mesh._gitops_get("/gitops/state") if mesh is not None else {}
+        changes = mesh._gitops_get("/gitops/changes") if mesh is not None else {}
+        prs: List[Dict[str, Any]] = []
+        prs_error: Optional[str] = None
+        gitops = getattr(container, "_remediation_adapters", {}).get("gitops")
+        if gitops is not None and hasattr(gitops, "list_pull_requests"):
+            try:
+                prs = gitops.list_pull_requests()
+            except Exception as exc:  # token missing or GitHub unreachable
+                prs_error = str(exc)
+        return {
+            "controller": {k: state.get(k) for k in ("controller", "repo", "branch", "path", "self_heal", "interval_seconds", "synced_revision", "synced_commit", "desired", "last_sync_at", "last_error")} if state else None,
+            "sync_history": (state or {}).get("history", []),
+            "changes": (changes or {}).get("changes", []),
+            "pull_requests": prs,
+            "pull_requests_error": prs_error,
+        }
+
+    @api.get("/logs")
+    def get_logs(
+        request: Request,
+        service: Optional[str] = Query(default=None),
+        level: Optional[str] = Query(default=None),
+        q: Optional[str] = Query(default=None, max_length=200),
+        trace_id: Optional[str] = Query(default=None, max_length=64),
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> Dict[str, Any]:
+        """Search service logs in Loki (live stack)."""
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None) or getattr(container, "live_telemetry", None)
+        if mesh is None:
+            return {"logs": [], "count": 0}
+        lines = mesh.query_logs(service=service or None, trace_id=trace_id or None, level=level or None)
+        if q:
+            needle = q.lower()
+            lines = [ln for ln in lines if needle in ln.message.lower()]
+        lines = sorted(lines, key=lambda ln: ln.timestamp, reverse=True)[:limit]
+        return {"logs": [serialize_domain(ln) for ln in lines], "count": len(lines)}
+
+    @api.get("/services/{service}/series")
+    def get_service_series(
+        request: Request,
+        service: str,
+        minutes: int = Query(default=60, ge=5, le=360),
+    ) -> Dict[str, Any]:
+        """Live request rate, error rate and latency for one service (Prometheus)."""
+        import re as _re
+
+        if not _re.fullmatch(r"[a-z0-9][a-z0-9\-]{0,62}", service):
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "Invalid service name.")
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None)
+        if mesh is None:
+            return {"service": service, "points": []}
+        end = int(time.time()) // 60 * 60
+        start = end - minutes * 60
+        sel = f'istio_requests_total{{reporter="destination",destination_service="{service}"'
+        queries = {
+            "rps": f"sum(rate({sel}}}[1m]))",
+            "error_rate": f'sum(rate({sel},response_code=~"5.."}}[1m])) / sum(rate({sel}}}[1m]))',
+            "latency_ms": f'max(kolapata_service_latency_ms{{service="{service}"}})',
+        }
+        series: Dict[str, Dict[int, float]] = {}
+        for key, query in queries.items():
+            try:
+                payload = mesh._http_get_json(
+                    f"{mesh.prometheus_url}/api/v1/query_range",
+                    params={"query": query, "start": start, "end": end, "step": "60s"},
+                )
+                result = (payload.get("data") or {}).get("result") or []
+                series[key] = {int(float(t)): float(v) for t, v in (result[0]["values"] if result else [])}
+            except Exception:
+                series[key] = {}
+        points = []
+        def _val(k: str, ts: int) -> Optional[float]:
+            v = series[k].get(ts)
+            return None if v is None or v != v else round(v, 4)
+
+        for t in range(start, end + 1, 60):
+            points.append({"t": t, "rps": _val("rps", t), "error_rate": _val("error_rate", t), "latency_ms": _val("latency_ms", t)})
+        return {"service": service, "minutes": minutes, "points": points}
 
     # -----------------------------------------------------------------------
     # 4. Static Svelte UI Serving (`app/ui/dist/` when built)

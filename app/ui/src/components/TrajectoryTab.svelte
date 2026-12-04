@@ -209,6 +209,24 @@
               {/if}
             </div>
           {/if}
+          {#if step.reasoning_summary || step.model_output}
+            <div class="mt-2 space-y-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-2.5">
+              {#if step.reasoning_summary}
+                <div>
+                  <div class="mb-1 text-[11px] font-medium text-amber-200">Model reasoning ({step.model ?? 'LLM'})</div>
+                  <p class="text-xs leading-relaxed text-stone-200">{step.reasoning_summary}</p>
+                </div>
+              {/if}
+              {#if step.model_output}
+                <details>
+                  <summary class="cursor-pointer text-[11px] font-medium text-amber-200">
+                    Raw model response (untrusted; checked by the guardrails before use)
+                  </summary>
+                  <pre class="mt-1 max-h-64 overflow-auto font-mono text-[11px] text-stone-300">{step.model_output}</pre>
+                </details>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>

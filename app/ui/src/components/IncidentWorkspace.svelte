@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AlertTriangle, FileText, GitBranch, SlidersHorizontal } from 'lucide-svelte';
+  import { AlertTriangle, FileText, SlidersHorizontal } from 'lucide-svelte';
   import type {
     AdapterConfig,
     AuditEvent,
@@ -15,6 +15,8 @@
   import { formatBST, severityClass, statusClass } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
   import NextActionCard from './NextActionCard.svelte';
+  import IncidentJourney from './IncidentJourney.svelte';
+  import { INCIDENT_TYPE_LABEL, incidentSource, incidentType } from '../lib/ops';
   import ObserveSloTab from './ObserveSloTab.svelte';
   import AttributionTab from './AttributionTab.svelte';
   import RemediationTab from './RemediationTab.svelte';
@@ -57,6 +59,7 @@
     ) => Promise<Record<string, unknown> | null>;
     onVerify: (causeRemoved: boolean, symptomResolved: boolean, notes: string) => Promise<void>;
     onMeasureVerify?: () => Promise<void>;
+    onDismissIncident?: (reason: string) => Promise<void>;
     onCloseIncident: (summary: string) => Promise<void>;
     onRefreshHistory: () => Promise<void>;
   }
@@ -86,6 +89,7 @@
     onExecuteAction,
     onVerify,
     onMeasureVerify,
+    onDismissIncident,
     onCloseIncident,
     onRefreshHistory,
   }: Props = $props();
@@ -98,47 +102,23 @@
     newSeverity = incident.severity;
   });
 
-  const lifecycleStages: Array<{ id: string; tab: TabId }> = [
-    { id: 'DETECTED', tab: 'observe' },
-    { id: 'ATTRIBUTED', tab: 'attribution' },
-    { id: 'PLANNING', tab: 'remediate' },
-    { id: 'AWAITING_APPROVAL', tab: 'remediate' },
-    { id: 'EXECUTING', tab: 'remediate' },
-    { id: 'VERIFYING', tab: 'remediate' },
-    { id: 'RESOLVED', tab: 'remediate' },
-  ];
-
-  const isBranchStatus = $derived(
-    incident.status === 'ESCALATED' || incident.status === 'NEEDS_REVIEW'
-  );
-
-  // When ESCALATED or NEEDS_REVIEW, infer last reached normal stage so prior stages stay highlighted
-  const reachedStageIndex = $derived.by(() => {
-    const direct = lifecycleStages.findIndex((s) => s.id === incident.status);
-    if (direct >= 0) return direct;
-    if (incident.verification) return 5;
-    if (incident.plan) return 2; // PLANNING
-    if (incident.attribution?.object_name) return 1; // ATTRIBUTED
-    return 0; // DETECTED
-  });
-
   const tabs: Array<{ id: TabId; label: string; badge?: string; alertBadge?: boolean }> = $derived([
-    { id: 'observe', label: 'Observe & Mesh' },
+    { id: 'observe', label: '1 · Detect' },
     {
       id: 'attribution',
-      label: 'Attribution & Evidence',
+      label: '2 · Diagnose',
       badge: incident.prompt_injection_flagged ? 'INJ' : undefined,
       alertBadge: Boolean(incident.prompt_injection_flagged),
     },
-    { id: 'remediate', label: 'Remediate' },
+    { id: 'remediate', label: '3–5 · Approve, fix, close' },
     {
       id: 'trajectory',
-      label: 'Trajectory & Guardrails',
+      label: 'Agent log',
       badge: incident.trajectory?.length ? String(incident.trajectory.length) : undefined,
     },
     {
       id: 'audit',
-      label: 'Audit & Alerts',
+      label: 'History',
       badge:
         newAuditCount > 0
           ? `${newAuditCount} new`
@@ -167,11 +147,16 @@
       <div class="min-w-0">
         <div class="flex flex-wrap items-center gap-2">
           <span class="font-mono text-sm font-bold text-emerald-300">{incident.id}</span>
-          {#if incident.scenario_id}
+          {#if incidentSource(incident) === 'live'}
+            <span class="rounded-md border border-sky-400/40 bg-sky-400/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-200">Live mesh</span>
+          {:else if incident.scenario_id}
             <span class="rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] font-semibold text-stone-200">
               Scenario {incident.scenario_id}{incident.dataset ? ` · ${incident.dataset}` : ''}
             </span>
           {/if}
+          <span class="rounded-md border border-violet-400/35 bg-violet-400/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-violet-200">
+            {INCIDENT_TYPE_LABEL[incidentType(incident)]}
+          </span>
           <span class="rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold {severityClass(incident.severity)}">
             {incident.severity}
           </span>
@@ -254,44 +239,7 @@
       </form>
     {/if}
 
-    <!-- Clickable Lifecycle Progression Metro Track (with ESCALATED / NEEDS_REVIEW branch pill) -->
-    <div class="mt-3.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-      {#each lifecycleStages as stage, idx (stage.id)}
-        {@const done = idx < reachedStageIndex || (isBranchStatus && idx <= reachedStageIndex)}
-        {@const active = !isBranchStatus && incident.status === stage.id}
-        <div class="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onclick={() => onTabChange(stage.tab)}
-            class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold transition-colors duration-200 {active
-              ? 'border-emerald-400/65 bg-emerald-400/18 text-emerald-200 shadow-[0_0_16px_-4px_rgba(52,211,153,0.55)]'
-              : done
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300/90 hover:border-emerald-400/50'
-                : 'border-white/[0.08] bg-white/[0.03] text-stone-400 hover:border-white/20 hover:text-stone-200'}"
-          >
-            <span class="h-1.5 w-1.5 rounded-full {active ? 'bg-emerald-300' : done ? 'bg-emerald-400/80' : 'bg-stone-500'}"></span>
-            {stage.id}
-          </button>
-          {#if idx < lifecycleStages.length - 1}
-            <span class="h-px w-3 {done ? 'bg-emerald-500/50' : 'bg-white/10'}"></span>
-          {/if}
-        </div>
-      {/each}
-
-      {#if isBranchStatus}
-        <div class="ml-2 flex shrink-0 items-center gap-1.5">
-          <GitBranch class="h-3.5 w-3.5 text-amber-300" />
-          <button
-            type="button"
-            onclick={() => onTabChange(incident.status === 'NEEDS_REVIEW' ? 'attribution' : 'remediate')}
-            class="inline-flex items-center gap-1.5 rounded-full border border-amber-400/60 bg-amber-400/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-200"
-          >
-            <AlertTriangle class="h-3 w-3" />
-            {incident.status} at {lifecycleStages[reachedStageIndex]?.id}
-          </button>
-        </div>
-      {/if}
-    </div>
+    <IncidentJourney {incident} onGo={onTabChange} />
   </div>
 
   <!-- State-Driven Next Decision Card -->
@@ -352,6 +300,7 @@
         {onExecuteAction}
         {onVerify}
         {onMeasureVerify}
+        {onDismissIncident}
         {onCloseIncident}
         {busy}
       />
