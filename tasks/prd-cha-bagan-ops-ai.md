@@ -6,6 +6,14 @@
 **Status:** Phase 1–3 Implemented & Verified (Pending Pre-Checkpoint Commit at 03:00 PM & Team Submission Form)  
 **Submission Form:** `https://forms.gle/T88ztvEnbzEG45xHA`
 
+### Team Ownership & Contributions
+
+| Track / Area | Owner (GitHub) | Scope |
+| --- | --- | --- |
+| **Backend Architecture & Platform** | **`rxxeron`** (Md Rakibul Hasan) | Hexagonal pure-stdlib domain core (`app/core/`), swappable telemetry/LLM/storage/resilience adapters (`app/adapters/`), FastAPI + RBAC + Transactional Outbox worker (`app/api/`), R17 HA infra (`app/infra/`), and automated test suites (`app/tests/`). |
+| **Primary UI (Incident Commander Console)** | **`mazev-erse`** | Svelte 5 + Tailwind v4 Incident Commander dashboard, interactive Service Mesh Map, role-based Operator Login Gate, 2-step Safety Confirmation modals, and live scenario/variant runner UI (`app/ui/`). |
+| **Secondary UI & Documentation** | **`NasehAreeb-web`** (Md. Naseh Areeb) | Secondary UI polish (Pipeline Health & PIR export modals), master PRD (`tasks/prd-cha-bagan-ops-ai.md`), 5 Architecture Decision Records (`app/docs/adr/`), C4 diagrams (`app/docs/architecture/`), root `README.md`, and 3-minute Judge Demo script. |
+
 ---
 
 ## 1. Introduction / Overview
