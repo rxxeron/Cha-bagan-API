@@ -102,45 +102,45 @@
   }
 </script>
 
-<div class="rounded-xl border border-white/[0.08] bg-[#0F1624] p-5">
+<div class="surface-card rounded-2xl p-5">
   <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
     <div class="flex items-center gap-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+      <h3 class="font-display text-xs font-bold tracking-wider text-stone-200 uppercase">
         Interactive Time-Series ({timeseries?.window_label || `${points.length} pts`})
       </h3>
       <ProvenanceBadge label={timeseries?.provenance || 'measured'} />
       {#if (timeseries?.scrape_gap_indices?.length ?? 0) > 0}
-        <span class="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+        <span class="rounded-md border border-violet-400/40 bg-violet-400/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
           {timeseries?.scrape_gap_indices.length} scrape gap(s)
         </span>
       {/if}
     </div>
 
-    <div class="flex items-center gap-1 rounded border border-slate-800 bg-slate-950 p-0.5 font-mono text-[10px]">
+    <div class="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#060908] p-0.5 font-mono text-[10px]">
       <button
         type="button"
         onclick={() => (mode = 'burn_rate')}
-        class="rounded px-2 py-1 transition {mode === 'burn_rate'
+        class="rounded-lg px-2.5 py-1 transition {mode === 'burn_rate'
           ? 'bg-rose-500/20 text-rose-300'
-          : 'text-slate-400 hover:text-slate-200'}"
+          : 'text-stone-400 hover:text-stone-200'}"
       >
         Burn Rate (×)
       </button>
       <button
         type="button"
         onclick={() => (mode = 'error_rate')}
-        class="rounded px-2 py-1 transition {mode === 'error_rate'
-          ? 'bg-amber-500/20 text-amber-300'
-          : 'text-slate-400 hover:text-slate-200'}"
+        class="rounded-lg px-2.5 py-1 transition {mode === 'error_rate'
+          ? 'bg-amber-400/20 text-amber-200'
+          : 'text-stone-400 hover:text-stone-200'}"
       >
         Error Rate (%)
       </button>
       <button
         type="button"
         onclick={() => (mode = 'latency_p99_ms')}
-        class="rounded px-2 py-1 transition {mode === 'latency_p99_ms'
-          ? 'bg-sky-500/20 text-sky-300'
-          : 'text-slate-400 hover:text-slate-200'}"
+        class="rounded-lg px-2.5 py-1 transition {mode === 'latency_p99_ms'
+          ? 'bg-sky-400/20 text-sky-300'
+          : 'text-stone-400 hover:text-stone-200'}"
         disabled={!hasLatency && points.length > 0}
       >
         p99 Latency (ms)
@@ -149,20 +149,20 @@
   </div>
 
   {#if loading}
-    <div class="flex h-48 items-center justify-center font-mono text-xs text-slate-500">
+    <div class="flex h-48 items-center justify-center font-mono text-xs text-stone-500">
       Loading time-series telemetry...
     </div>
   {:else if points.length === 0}
-    <div class="flex h-44 items-center justify-center rounded border border-dashed border-slate-800 bg-slate-950/40 font-mono text-xs text-slate-500">
+    <div class="surface-inset flex h-44 items-center justify-center rounded-xl border-dashed font-mono text-xs text-stone-500">
       No time-series points returned for this incident window.
     </div>
   {:else}
     <!-- Hover Readout Strip -->
     {#if activePoint}
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/60 px-3 py-1.5 font-mono text-[11px]">
-        <span class="text-slate-400">
+      <div class="surface-inset mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-1.5 font-mono text-[11px]">
+        <span class="text-stone-400">
           {hoverIdx !== null ? 'Cursor:' : 'Latest:'}
-          <strong class="text-cyan-300">{formatBST(activePoint.timestamp)}</strong>
+          <strong class="text-emerald-300">{formatBST(activePoint.timestamp)}</strong>
         </span>
         <div class="flex flex-wrap items-center gap-3">
           <span>Burn: <strong class="text-rose-300">{formatBurn(activePoint.burn_rate)}</strong></span>
@@ -196,12 +196,12 @@
       {#each [0, 0.25, 0.5, 0.75, 1] as frac (frac)}
         {@const val = maxY * frac}
         {@const y = yAt(val)}
-        <line x1={PAD_L} y1={y} x2={W - PAD_R} y2={y} stroke="#1e293b" stroke-width="1" />
+        <line x1={PAD_L} y1={y} x2={W - PAD_R} y2={y} stroke="rgba(255,255,255,0.06)" stroke-width="1" />
         <text
           x={PAD_L - 6}
           y={y + 3}
           text-anchor="end"
-          fill="#64748b"
+          fill="#78716c"
           font-size="9"
           font-family="JetBrains Mono, monospace"
         >
@@ -272,7 +272,7 @@
         {@const hv = values[hoverIdx]}
         <line x1={hx} y1={PAD_T} x2={hx} y2={PAD_T + plotH} stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 2" />
         {#if hv !== null}
-          <circle cx={hx} cy={yAt(hv)} r="4" fill={strokeColor} stroke="#080c14" stroke-width="1.5" />
+          <circle cx={hx} cy={yAt(hv)} r="4" fill={strokeColor} stroke="#060908" stroke-width="1.5" />
         {/if}
       {/if}
 

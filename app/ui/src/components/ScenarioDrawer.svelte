@@ -79,28 +79,25 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
+    class="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
     role="dialog"
     aria-modal="true"
     aria-label="Scenario Runner & Judge Demo"
   >
-    <!-- Backdrop click area -->
     <button type="button" class="flex-1 cursor-default" onclick={onClose} aria-label="Close drawer"></button>
 
-    <!-- Slide-over Panel -->
-    <div class="flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B111E] shadow-2xl">
-      <!-- Header -->
-      <div class="flex items-center justify-between border-b border-white/[0.07] px-6 py-4">
+    <div class="flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#080C0A] shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/[0.07] bg-[#0A0F0D] px-6 py-4">
         <div>
-          <h2 class="text-sm font-bold text-white">Scenario Runner &amp; Judge Demo</h2>
-          <p class="mt-0.5 text-xs text-slate-400">
+          <h2 class="font-display text-sm font-bold text-white">Scenario Runner &amp; Judge Demo</h2>
+          <p class="mt-0.5 text-xs text-stone-400">
             Execute any Part I (A–H), Part II (I–R), or 10 Variant scenarios through the 8-stage pipeline.
           </p>
         </div>
         <button
           type="button"
           onclick={onClose}
-          class="rounded-lg border border-white/10 px-2.5 py-1 font-mono text-xs text-slate-400 hover:bg-white/5 hover:text-white"
+          class="rounded-lg border border-white/10 px-2.5 py-1 font-mono text-xs text-stone-400 hover:bg-white/5 hover:text-white"
         >ESC</button>
       </div>
 
@@ -108,10 +105,10 @@
         <!-- Guided Judge Demo Presets -->
         <section>
           <div class="mb-2.5 flex items-center justify-between">
-            <h3 class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+            <h3 class="font-display text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
               Guided Judge Demo Presets
             </h3>
-            <span class="font-mono text-[10px] text-slate-500">1-click rubric walkthrough</span>
+            <span class="font-mono text-[10px] text-stone-500">1-click rubric walkthrough</span>
           </div>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {#each demoPresets as p (p.id)}
@@ -119,20 +116,20 @@
                 type="button"
                 disabled={busy || runningScenarioId !== null}
                 onclick={() => triggerPreset(p)}
-                class="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-[#0F1624] p-3 text-left transition hover:border-cyan-500/50 hover:bg-[#141E30] disabled:opacity-50"
+                class="surface-card flex items-start gap-2.5 rounded-2xl p-3 text-left transition hover:border-emerald-400/50 disabled:opacity-50"
               >
                 <span
-                  class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold {p.badge === 'OPS'
-                    ? 'bg-emerald-500/15 text-emerald-300'
+                  class="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold {p.badge === 'OPS'
+                    ? 'bg-emerald-400/15 text-emerald-300'
                     : p.badge === 'CP2'
-                      ? 'bg-violet-500/20 text-violet-300'
-                      : 'bg-cyan-500/15 text-cyan-300'}"
+                      ? 'bg-amber-400/15 text-amber-200'
+                      : 'bg-sky-400/15 text-sky-300'}"
                 >
                   {p.badge}
                 </span>
                 <div class="min-w-0">
-                  <div class="text-xs font-semibold text-slate-100">{p.label}</div>
-                  <div class="mt-0.5 text-[11px] text-slate-400">{p.desc}</div>
+                  <div class="text-xs font-semibold text-stone-100">{p.label}</div>
+                  <div class="mt-0.5 text-[11px] text-stone-400">{p.desc}</div>
                 </div>
               </button>
             {/each}
@@ -142,47 +139,47 @@
         <!-- Full Scenario Catalog -->
         <section>
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex rounded-lg border border-white/[0.08] bg-[#080C14] p-0.5 text-xs">
+            <div class="flex rounded-xl border border-white/[0.08] bg-[#060908] p-0.5 text-xs">
               <button
                 type="button"
                 onclick={() => (activeTab = 'I')}
-                class="rounded-md px-3 py-1.5 font-medium transition {activeTab === 'I'
-                  ? 'bg-cyan-500/20 text-cyan-300'
-                  : 'text-slate-400 hover:text-slate-200'}"
+                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'I'
+                  ? 'bg-emerald-400/15 text-emerald-300'
+                  : 'text-stone-400 hover:text-stone-200'}"
               >
                 Part I (A–H)
               </button>
               <button
                 type="button"
                 onclick={() => (activeTab = 'II')}
-                class="rounded-md px-3 py-1.5 font-medium transition {activeTab === 'II'
-                  ? 'bg-violet-500/20 text-violet-300'
-                  : 'text-slate-400 hover:text-slate-200'}"
+                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'II'
+                  ? 'bg-violet-400/15 text-violet-300'
+                  : 'text-stone-400 hover:text-stone-200'}"
               >
                 Part II (I–R)
               </button>
               <button
                 type="button"
                 onclick={() => (activeTab = 'variant')}
-                class="rounded-md px-3 py-1.5 font-medium transition {activeTab === 'variant'
-                  ? 'bg-amber-500/20 text-amber-300'
-                  : 'text-slate-400 hover:text-slate-200'}"
+                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'variant'
+                  ? 'bg-amber-400/15 text-amber-300'
+                  : 'text-stone-400 hover:text-stone-200'}"
               >
                 Variants ({variants.length})
               </button>
             </div>
 
             {#if activeTab === 'I'}
-              <div class="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#080C14] p-0.5 font-mono text-[11px]">
+              <div class="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#060908] p-0.5 font-mono text-[11px]">
                 <button
                   type="button"
                   onclick={() => (part1Dataset = 'corrected')}
-                  class="rounded px-2 py-1 {part1Dataset === 'corrected' ? 'bg-emerald-500/20 text-emerald-300' : 'text-slate-400'}"
+                  class="rounded-lg px-2 py-1 {part1Dataset === 'corrected' ? 'bg-emerald-400/20 text-emerald-300' : 'text-stone-400'}"
                 >corrected</button>
                 <button
                   type="button"
                   onclick={() => (part1Dataset = 'original')}
-                  class="rounded px-2 py-1 {part1Dataset === 'original' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400'}"
+                  class="rounded-lg px-2 py-1 {part1Dataset === 'original' ? 'bg-amber-400/20 text-amber-300' : 'text-stone-400'}"
                 >original</button>
               </div>
             {/if}
@@ -192,7 +189,7 @@
             type="search"
             bind:value={query}
             placeholder="Filter scenarios by ID, name, or mechanism..."
-            class="mb-3 w-full rounded-lg border border-white/10 bg-[#080C14] px-3 py-2 text-xs text-slate-100 outline-none focus:border-cyan-500/60"
+            class="mb-3 w-full rounded-xl border border-white/10 bg-[#060908] px-3 py-2 text-xs text-stone-100 outline-none focus:border-emerald-400/60"
           />
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -201,25 +198,25 @@
                 type="button"
                 disabled={busy || runningScenarioId !== null}
                 onclick={() => triggerScenario(sc)}
-                class="group flex flex-col justify-between rounded-xl border border-white/[0.07] bg-[#0F1624] p-3.5 text-left transition hover:border-cyan-500/50 hover:bg-[#141E30] disabled:opacity-50"
+                class="surface-card group flex flex-col justify-between rounded-2xl p-3.5 text-left transition hover:border-emerald-400/50 disabled:opacity-50"
               >
                 <div class="flex items-center justify-between gap-2">
-                  <span class="font-mono text-xs font-bold text-cyan-300 group-hover:text-cyan-200">
+                  <span class="font-mono text-xs font-bold text-emerald-300 group-hover:text-emerald-200">
                     {sc.id}
                   </span>
                   {#if sc.expected_severity}
-                    <span class="rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold {severityClass(sc.expected_severity)}">
+                    <span class="rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-bold {severityClass(sc.expected_severity)}">
                       {sc.expected_severity}
                     </span>
                   {:else if sc.part === 'variant'}
-                    <span class="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
+                    <span class="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
                       VARIANT
                     </span>
                   {/if}
                 </div>
-                <div class="mt-1.5 text-xs font-semibold text-slate-100">{sc.name}</div>
+                <div class="mt-1.5 text-xs font-semibold text-stone-100">{sc.name}</div>
                 {#if sc.description}
-                  <div class="mt-1 text-[11px] leading-relaxed text-slate-400">{sc.description}</div>
+                  <div class="mt-1 text-[11px] leading-relaxed text-stone-400">{sc.description}</div>
                 {/if}
               </button>
             {/each}

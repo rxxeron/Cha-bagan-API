@@ -36,8 +36,8 @@
 
   function barColor(p: number): string {
     if (p >= 90) return 'bg-red-500';
-    if (p >= 65) return 'bg-amber-500';
-    return 'bg-cyan-500';
+    if (p >= 65) return 'bg-amber-400';
+    return 'bg-emerald-400';
   }
 
   function formatJson(val: unknown): string {
@@ -61,14 +61,14 @@
       { label: 'Identical Plans (Loop)', used: budget.identical_plans_used, max: budget.identical_plans_max },
     ] as b (b.label)}
       {@const p = pct(b.used, b.max)}
-      <div class="rounded-lg border border-slate-800 bg-[#0f1623] p-3">
+      <div class="surface-card rounded-2xl p-4">
         <div class="flex items-center justify-between text-[11px]">
-          <span class="font-medium text-slate-400">{b.label}</span>
-          <span class="font-mono font-bold {p >= 90 ? 'text-red-400' : 'text-slate-200'}">
+          <span class="font-medium text-stone-400">{b.label}</span>
+          <span class="font-mono font-bold {p >= 90 ? 'text-red-400' : 'text-stone-100'}">
             {formatNum(b.used)} / {formatNum(b.max)}
           </span>
         </div>
-        <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div class="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
           <div class="h-full rounded-full transition-all {barColor(p)}" style="width: {p}%"></div>
         </div>
       </div>
@@ -76,20 +76,20 @@
   </div>
 
   <!-- Guardrail Summary Strip -->
-  <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0f1623] px-4 py-2.5 text-xs">
+  <div class="surface-card flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs">
     <div class="flex items-center gap-2">
-      <span class="font-bold uppercase tracking-wider text-slate-300">Code-Enforced Guardrails</span>
+      <span class="font-display font-bold tracking-wider text-stone-200 uppercase">Code-Enforced Guardrails</span>
       <ProvenanceBadge label="implemented" />
-      <span class="font-mono text-[11px] text-slate-500">(Output • Tool • Policy • Budget • Injection)</span>
+      <span class="font-mono text-[11px] text-stone-500">(Output · Tool · Policy · Budget · Injection)</span>
     </div>
     <div class="flex items-center gap-2 font-mono text-[11px]">
-      <span class="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+      <span class="rounded-md border border-emerald-400/40 bg-emerald-400/15 px-2 py-0.5 text-emerald-300">
         {passedVerdicts.length} PASS
       </span>
       <span
-        class="rounded border px-2 py-0.5 {blockedVerdicts.length > 0
+        class="rounded-md border px-2 py-0.5 {blockedVerdicts.length > 0
           ? 'border-red-500/50 bg-red-500/20 font-bold text-red-300'
-          : 'border-slate-700 bg-slate-800 text-slate-400'}"
+          : 'border-white/10 bg-[#060908] text-stone-400'}"
       >
         {blockedVerdicts.length} BLOCKED / HALTED
       </span>
@@ -98,68 +98,67 @@
 
   <!-- Step-by-Step Bounded Trajectory -->
   {#if steps.length === 0}
-    <div class="rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center text-xs text-slate-400">
-      No agent trajectory steps recorded for this incident. Run Scenario <span class="font-mono text-cyan-300">R</span> (or switch Reasoning adapter to <span class="font-mono text-red-300">fault</span>) to inspect live guardrail interception.
+    <div class="surface-card rounded-2xl border-dashed p-6 text-center text-xs text-stone-400">
+      No agent trajectory steps recorded for this incident. Run Scenario <span class="font-mono text-emerald-300">R</span> (or switch Reasoning adapter to <span class="font-mono text-red-300">fault</span>) to inspect live guardrail interception.
     </div>
   {:else}
     <div class="space-y-2.5">
       {#each steps as step (step.step)}
         {@const hasBlock = step.guardrail_verdicts.some((v) => !v.passed)}
         <div
-          class="rounded-lg border p-3.5 transition {hasBlock
-            ? 'border-red-500/50 bg-red-950/15'
-            : 'border-slate-800 bg-[#0f1623]'}"
+          class="rounded-2xl border p-4 transition {hasBlock
+            ? 'border-red-500/50 bg-red-950/20'
+            : 'surface-card'}"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="flex h-6 w-6 items-center justify-center rounded-full border font-mono text-[11px] font-bold {hasBlock
                 ? 'border-red-500/60 bg-red-500/20 text-red-300'
-                : 'border-violet-500/50 bg-violet-500/15 text-violet-300'}">
+                : 'border-emerald-400/45 bg-emerald-400/15 text-emerald-300'}">
                 {step.step}
               </span>
-              <span class="font-mono text-xs font-bold text-slate-100">{step.tool}</span>
+              <span class="font-mono text-xs font-bold text-stone-100">{step.tool}</span>
               {#if step.stage}
-                <span class="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                <span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-stone-400">
                   {step.stage}
                 </span>
               {/if}
               {#if step.model}
-                <span class="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-300">
+                <span class="rounded-md border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
                   model: {step.model}
                 </span>
               {/if}
               {#if step.fault_code}
-                <span class="rounded border border-red-500/50 bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300">
+                <span class="rounded-md border border-red-500/50 bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-300">
                   FAULT: {step.fault_code}
                 </span>
               {/if}
             </div>
-            <div class="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-300">
+            <div class="flex flex-wrap items-center gap-2 font-mono text-[10px] text-stone-300">
               {#if step.prompt_tokens != null || step.completion_tokens != null}
-                <span class="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-200">
+                <span class="rounded-md border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-sky-200">
                   tok: {formatNum(step.prompt_tokens ?? 0)}p + {formatNum(step.completion_tokens ?? 0)}c = {formatNum(step.tokens_used ?? ((step.prompt_tokens ?? 0) + (step.completion_tokens ?? 0)))}
                 </span>
               {:else if step.tokens_used != null && step.tokens_used > 0}
-                <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">{formatNum(step.tokens_used)} tok</span>
+                <span class="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-stone-200">{formatNum(step.tokens_used)} tok</span>
               {/if}
               {#if step.duration_ms != null}
-                <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                <span class="rounded-md border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-emerald-300">
                   {step.duration_ms.toFixed(0)}ms
                 </span>
               {/if}
               {#if step.timestamp}
-                <span class="text-slate-400">{formatBST(step.timestamp, true)}</span>
+                <span class="text-stone-400">{formatBST(step.timestamp, true)}</span>
               {/if}
             </div>
           </div>
 
-          <!-- Guardrail Verdicts -->
           {#if step.guardrail_verdicts.length > 0}
             <div class="mt-2.5 flex flex-wrap gap-1.5">
               {#each step.guardrail_verdicts as v, idx (idx)}
                 <div
-                  class="flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] {v.passed
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] {v.passed
+                    ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
                     : 'border-red-500/50 bg-red-500/20 text-red-200'}"
                 >
                   <span class="font-bold uppercase">[{v.layer}]</span>
@@ -175,19 +174,18 @@
             </div>
           {/if}
 
-          <!-- Args & Result -->
           {#if step.args || step.result !== undefined}
             <div class="mt-2.5 grid grid-cols-1 gap-2 lg:grid-cols-2">
               {#if step.args}
-                <div class="rounded border border-slate-800/80 bg-[#090d16] p-2">
-                  <div class="mb-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500">Arguments</div>
-                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-cyan-200/90">{formatJson(step.args)}</pre>
+                <div class="surface-inset rounded-xl p-2.5">
+                  <div class="mb-1 font-mono text-[9px] font-semibold tracking-wider text-stone-500 uppercase">Arguments</div>
+                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-emerald-200/90">{formatJson(step.args)}</pre>
                 </div>
               {/if}
               {#if step.result !== undefined}
-                <div class="rounded border border-slate-800/80 bg-[#090d16] p-2">
-                  <div class="mb-1 font-mono text-[9px] font-semibold uppercase tracking-wider text-slate-500">Result</div>
-                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-slate-300">{formatJson(step.result)}</pre>
+                <div class="surface-inset rounded-xl p-2.5">
+                  <div class="mb-1 font-mono text-[9px] font-semibold tracking-wider text-stone-500 uppercase">Result</div>
+                  <pre class="max-h-32 overflow-auto font-mono text-[11px] text-stone-300">{formatJson(step.result)}</pre>
                 </div>
               {/if}
             </div>
