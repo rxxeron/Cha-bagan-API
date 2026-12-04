@@ -2,28 +2,37 @@
   import type { IncidentDetail } from '../lib/types';
 
   interface Props {
-    incident: IncidentDetail;
+    incident?: IncidentDetail | null;
+    fleetStatuses?: Record<string, 'fault' | 'affected' | 'healthy' | 'muted'>;
+    selectedService?: string | null;
+    onSelectNode?: (serviceId: string) => void;
   }
 
-  let { incident }: Props = $props();
+  let { incident = null, fleetStatuses, selectedService = null, onSelectNode }: Props = $props();
 
   const targetName = $derived(
-    (incident.attribution?.object_name || incident.service || '').toLowerCase()
+    (incident?.attribution?.object_name || incident?.service || '').toLowerCase()
   );
-  const targetKind = $derived((incident.attribution?.object_kind || '').toLowerCase());
+  const targetKind = $derived((incident?.attribution?.object_kind || '').toLowerCase());
   const affectedSet = $derived(
-    new Set((incident.blast_radius?.affected_services ?? []).map((s) => s.toLowerCase()))
+    new Set((incident?.blast_radius?.affected_services ?? []).map((s) => s.toLowerCase()))
   );
-  const flags = $derived((incident.attribution?.response_flags || '').toUpperCase());
+  const flags = $derived((incident?.attribution?.response_flags || '').toUpperCase());
   const isUnattributed = $derived(
     Boolean(
-      incident.status === 'NEEDS_REVIEW' ||
-        incident.severity === 'UNATTRIBUTED' ||
-        !incident.attribution?.object_name
+      incident &&
+        (incident.status === 'NEEDS_REVIEW' ||
+          incident.severity === 'UNATTRIBUTED' ||
+          !incident.attribution?.object_name)
     )
   );
 
   function nodeTone(name: string): 'fault' | 'affected' | 'healthy' | 'muted' {
+    if (!incident) {
+      if (fleetStatuses && fleetStatuses[name]) return fleetStatuses[name];
+      if (name === 'fx-rates-cache' || name === 'settlement-service' || name === 'ledger-canary') return 'healthy';
+      return 'healthy';
+    }
     if (isUnattributed && name !== 'gateway-edge') return 'muted';
     if (targetName.includes(name) || (name === 'ledger-canary' && targetName.includes('canary'))) {
       return 'fault';
@@ -148,7 +157,33 @@
         {@const tone = nodeTone(n.id)}
         {@const stroke = strokeFor(tone)}
         {@const fill = fillFor(tone)}
-        <g>
+        {@const isSel = selectedService === n.id}
+        <g
+          class={onSelectNode ? 'cursor-pointer' : ''}
+          role="button"
+          tabindex="0"
+          aria-label="Inspect service {n.label}"
+          onclick={() => onSelectNode?.(n.id)}
+          onkeydown={(e) => {
+            if (onSelectNode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onSelectNode(n.id);
+            }
+          }}
+        >
+          {#if isSel}
+            <rect
+              x={n.x - 4}
+              y={n.y - 4}
+              width={n.w + 8}
+              height={n.h + 8}
+              rx="13"
+              fill="none"
+              stroke="#38bdf8"
+              stroke-width="2"
+              stroke-dasharray="4 2"
+            />
+          {/if}
           <rect
             x={n.x}
             y={n.y}
@@ -157,7 +192,7 @@
             rx="10"
             fill={fill}
             stroke={stroke}
-            stroke-width={tone === 'fault' ? '2' : '1.25'}
+            stroke-width={tone === 'fault' || isSel ? '2' : '1.25'}
           />
           <circle cx={n.x + 14} cy={n.y + 17} r="3.5" fill={stroke} />
           <text
@@ -187,7 +222,33 @@
         {@const tone = nodeTone(n.id)}
         {@const stroke = strokeFor(tone)}
         {@const fill = fillFor(tone)}
-        <g>
+        {@const isSel = selectedService === n.id}
+        <g
+          class={onSelectNode ? 'cursor-pointer' : ''}
+          role="button"
+          tabindex="0"
+          aria-label="Inspect service {n.label}"
+          onclick={() => onSelectNode?.(n.id)}
+          onkeydown={(e) => {
+            if (onSelectNode && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onSelectNode(n.id);
+            }
+          }}
+        >
+          {#if isSel}
+            <rect
+              x={n.x - 4}
+              y={n.y - 4}
+              width={n.w + 8}
+              height={n.h + 8}
+              rx="13"
+              fill="none"
+              stroke="#38bdf8"
+              stroke-width="2"
+              stroke-dasharray="4 2"
+            />
+          {/if}
           <rect
             x={n.x}
             y={n.y}
@@ -197,7 +258,7 @@
             fill={fill}
             stroke={stroke}
             stroke-dasharray={tone === 'muted' ? '4 3' : undefined}
-            stroke-width="1.25"
+            stroke-width={tone === 'fault' || isSel ? '2' : '1.25'}
           />
           <circle cx={n.x + 14} cy={n.y + 17} r="3.2" fill={stroke} />
           <text

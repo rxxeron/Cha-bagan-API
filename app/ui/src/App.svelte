@@ -18,10 +18,12 @@
     RecoveryAction,
     RevisionRecord,
     ScenarioInfo,
+    ServiceInfo,
     SloConfig,
   } from './lib/types';
   import LoginView from './components/LoginView.svelte';
   import TopBar from './components/TopBar.svelte';
+  import CommandCenterView, { type PanelKey } from './components/CommandCenterView.svelte';
   import IncidentSidebar from './components/IncidentSidebar.svelte';
   import IncidentWorkspace, { type TabId } from './components/IncidentWorkspace.svelte';
   import ScenarioDrawer from './components/ScenarioDrawer.svelte';
@@ -46,7 +48,87 @@
   let agentStatus = $state<AgentStatus>({ autonomy: 'L1', kill_switch: false });
 
   let scenarios = $state<ScenarioInfo[]>(DEFAULT_SCENARIOS);
+  let services = $state<ServiceInfo[]>([]);
+  let activeView = $state<'command' | 'incidents'>('command');
+  let activePanel = $state<PanelKey>('services');
+  let selectedServiceSlug = $state<string | null>(null);
   let incidents = $state<IncidentDetail[]>([]);
+
+  const VALID_TABS: TabId[] = ['observe', 'attribution', 'remediate', 'trajectory', 'audit'];
+
+  function parseSlugPath(pathname: string): {
+    view: 'command' | 'incidents';
+    panel: PanelKey;
+    serviceSlug: string | null;
+    incidentId: string | null;
+    tab: TabId | null;
+    canonical: string;
+  } {
+    const clean = pathname.replace(/\/+$/, '') || '/';
+    const stripped = clean.startsWith('/ui/') ? clean.slice(3) : clean === '/ui' ? '/' : clean;
+    const parts = stripped.split('/').filter(Boolean);
+
+    if (parts[0] === 'incidents') {
+      const incidentId = parts[1] ? decodeURIComponent(parts[1]) : null;
+      const rawTab = parts[2] as TabId | undefined;
+      const tab: TabId | null = rawTab && VALID_TABS.includes(rawTab) ? rawTab : null;
+      const canonical = incidentId
+        ? `/ui/incidents/${encodeURIComponent(incidentId)}/${tab ?? 'observe'}`
+        : '/ui/incidents';
+      return { view: 'incidents', panel: 'services', serviceSlug: null, incidentId, tab, canonical };
+    }
+
+    // Support both `/ui/services[/<svc>]` and legacy `/ui/command/services`
+    const first = parts[0] === 'command' ? parts[1] : parts[0];
+    const second = parts[0] === 'command' ? parts[2] : parts[1];
+    const panel: PanelKey = first === 'errors' || first === 'ai' || first === 'alerts' ? first : 'services';
+    const serviceSlug = panel === 'services' && second ? decodeURIComponent(second) : null;
+    const canonical = serviceSlug
+      ? `/ui/services/${encodeURIComponent(serviceSlug)}`
+      : `/ui/${panel}`;
+    return { view: 'command', panel, serviceSlug, incidentId: null, tab: null, canonical };
+  }
+
+  function navigateToSlug(path: string, replace = false) {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname !== path) {
+      if (replace) window.history.replaceState({}, '', path);
+      else window.history.pushState({}, '', path);
+    }
+  }
+
+  function goToCommand(panel: PanelKey = activePanel, serviceSlug: string | null = null) {
+    activeView = 'command';
+    activePanel = panel;
+    selectedServiceSlug = panel === 'services' ? serviceSlug : null;
+    const slug =
+      panel === 'services' && serviceSlug
+        ? `/ui/services/${encodeURIComponent(serviceSlug)}`
+        : `/ui/${panel}`;
+    navigateToSlug(slug);
+  }
+
+  function goToIncidents(id?: string | null, tab?: TabId) {
+    activeView = 'incidents';
+    const targetId = id ?? selectedIncidentId ?? incidents[0]?.id ?? null;
+    const targetTab = tab ?? activeTab ?? 'observe';
+    activeTab = targetTab;
+    if (targetId) {
+      navigateToSlug(`/ui/incidents/${encodeURIComponent(targetId)}/${targetTab}`);
+      if (targetId !== selectedIncidentId || !selectedIncident) {
+        void selectIncident(targetId, targetTab);
+      }
+    } else {
+      navigateToSlug('/ui/incidents');
+    }
+  }
+
+  function handleTabChange(tab: TabId) {
+    activeTab = tab;
+    if (activeView === 'incidents' && selectedIncidentId) {
+      navigateToSlug(`/ui/incidents/${encodeURIComponent(selectedIncidentId)}/${tab}`);
+    }
+  }
   let selectedIncidentId = $state<string | null>(null);
   let selectedIncident = $state<IncidentDetail | null>(null);
   let activeTab = $state<TabId>('observe');
@@ -109,11 +191,12 @@
   }
 
   async function refreshAll() {
-    const [hRes, adRes, agRes, scRes, incRes, sloRes, alRes, revRes, phRes, calRes] = await Promise.allSettled([
+    const [hRes, adRes, agRes, scRes, svcRes, incRes, sloRes, alRes, revRes, phRes, calRes] = await Promise.allSettled([
       api.getHealth(),
       api.getAdapters(),
       api.getAgentStatus(),
       api.getScenarios(),
+      api.getServices(),
       api.getIncidents(),
       api.getSlo(),
       api.getAlerts(),
@@ -126,6 +209,7 @@
     if (adRes.status === 'fulfilled') adapters = adRes.value;
     if (agRes.status === 'fulfilled') agentStatus = agRes.value;
     if (scRes.status === 'fulfilled' && scRes.value.length > 0) scenarios = scRes.value;
+    if (svcRes.status === 'fulfilled') services = svcRes.value;
     if (incRes.status === 'fulfilled') {
       incidents = incRes.value;
       if (!selectedIncidentId && incidents.length > 0) {
@@ -171,8 +255,12 @@
     }
   }
 
-  async function selectIncident(id: string) {
+  async function selectIncident(id: string, tab?: TabId) {
     selectedIncidentId = id;
+    if (tab) activeTab = tab;
+    if (activeView === 'incidents') {
+      navigateToSlug(`/ui/incidents/${encodeURIComponent(id)}/${activeTab}`);
+    }
     await refreshSelectedIncident(id);
   }
 
@@ -564,6 +652,24 @@
   }
 
   onMount(() => {
+    const syncFromUrl = (canonicalize = false) => {
+      const parsed = parseSlugPath(window.location.pathname);
+      activeView = parsed.view;
+      activePanel = parsed.panel;
+      selectedServiceSlug = parsed.serviceSlug;
+      if (parsed.tab) activeTab = parsed.tab;
+      if (parsed.incidentId) {
+        selectedIncidentId = parsed.incidentId;
+        if (user) void refreshSelectedIncident(parsed.incidentId);
+      }
+      if (canonicalize) {
+        navigateToSlug(parsed.canonical, true);
+      }
+    };
+    syncFromUrl(true);
+    const onPopState = () => syncFromUrl(false);
+    window.addEventListener('popstate', onPopState);
+
     // Keyboard shortcut: Ctrl+K / Cmd+K opens Scenario Drawer, ESC closes modals
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -584,7 +690,9 @@
       if (token) {
         try {
           user = await api.getMe();
-          await refreshAll();
+          authChecking = false;
+          void refreshAll();
+          return;
         } catch {
           user = null;
         }
@@ -624,6 +732,7 @@
     }, 15000);
 
     return () => {
+      window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
       es?.close();
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -642,6 +751,8 @@
   <div class="flex min-h-screen flex-col bg-[#060908] text-stone-100">
     <TopBar
       {user}
+      {activeView}
+      onViewChange={(v) => (v === 'command' ? goToCommand(activePanel) : goToIncidents())}
       onLogout={handleLogout}
       {agentStatus}
       onAutonomyChange={handleAutonomyChange}
@@ -660,6 +771,38 @@
       {busy}
     />
 
+    <!-- Main Commander Layout: Centralized Command Center OR Two-Pane Incident Workspace -->
+    {#if activeView === 'command'}
+      <CommandCenterView
+        {user}
+        {activePanel}
+        {selectedServiceSlug}
+        onPanelChange={(p) => goToCommand(p)}
+        onSelectServiceSlug={(svc) => goToCommand('services', svc)}
+        {services}
+        {incidents}
+        {slos}
+        {alerts}
+        {revisions}
+        {calibration}
+        {agentStatus}
+        {adapters}
+        {health}
+        {pipelineHealth}
+        onAdapterChange={handleAdapterChange}
+        onSelectIncident={(id, tab) => goToIncidents(id, tab)}
+        onRunScenario={async (id, ds) => {
+          await handleRunScenario(id, ds);
+          goToIncidents(selectedIncidentId, 'observe');
+        }}
+        onOpenScenarioDrawer={() => (scenarioDrawerOpen = true)}
+        onOpenPipelineHealth={() => {
+          pipelineModalOpen = true;
+          refreshPipelineHealth();
+        }}
+        onRefresh={refreshAll}
+      />
+    {:else}
     <!-- Main Two-Pane Commander Layout -->
     <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
       <IncidentSidebar
@@ -677,7 +820,7 @@
           {timeseries}
           {timeseriesLoading}
           {activeTab}
-          onTabChange={(t) => (activeTab = t)}
+          onTabChange={handleTabChange}
           {history}
           {alerts}
           {revisions}
@@ -720,6 +863,7 @@
         </main>
       {/if}
     </div>
+    {/if}
 
     <!-- Floating Bottom-Right Toast Notification -->
     {#if toast}

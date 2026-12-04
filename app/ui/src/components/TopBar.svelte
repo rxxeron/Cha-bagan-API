@@ -15,6 +15,8 @@
 
   interface Props {
     user: AuthUser;
+    activeView: 'command' | 'incidents';
+    onViewChange: (view: 'command' | 'incidents') => void;
     onLogout: () => Promise<void>;
     agentStatus: AgentStatus;
     onAutonomyChange: (level: AutonomyLevel) => Promise<void>;
@@ -32,6 +34,8 @@
 
   let {
     user,
+    activeView,
+    onViewChange,
     onLogout,
     agentStatus,
     onAutonomyChange,
@@ -121,6 +125,28 @@
       </div>
 
       <div class="hidden h-5 w-px bg-white/10 sm:block"></div>
+
+      <!-- Centralized Command Center vs Incident Workspace Switcher -->
+      <div class="flex shrink-0 items-center rounded-xl border border-white/[0.08] bg-[#0D1310] p-0.5 font-display text-[11px]">
+        <button
+          type="button"
+          onclick={() => onViewChange('command')}
+          class="rounded-lg px-2 py-1 font-semibold transition {activeView === 'command'
+            ? 'bg-emerald-400/20 text-emerald-300'
+            : 'text-stone-400 hover:text-white'}"
+        >
+          Command
+        </button>
+        <button
+          type="button"
+          onclick={() => onViewChange('incidents')}
+          class="rounded-lg px-2 py-1 font-semibold transition {activeView === 'incidents'
+            ? 'bg-emerald-400/20 text-emerald-300'
+            : 'text-stone-400 hover:text-white'}"
+        >
+          Incidents
+        </button>
+      </div>
 
       <button
         type="button"
