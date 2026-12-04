@@ -171,6 +171,7 @@ export interface BurnRateWindow {
   exhaustion_window?: string;
   severity?: string;
   firing: boolean;
+  window_eligible?: boolean;
 }
 
 export interface SloObservationSummary {
@@ -241,8 +242,10 @@ export interface SafetyGateCheck {
   label: string;
   passed: boolean;
   blocked?: boolean;
+  status?: 'pass' | 'block' | 'pending';
   severity?: 'pass' | 'block' | 'warn';
   reason: string;
+  error_code?: string | null;
 }
 
 export interface RecoveryAction {
@@ -286,6 +289,9 @@ export interface VerificationRecord {
   verified_at?: string;
   notes?: string;
   budget_consumed_pct?: number;
+  post_error_rate?: number | null;
+  post_burn_rate?: number | null;
+  recommended_next_step?: string;
 }
 
 export interface GuardrailVerdict {
@@ -472,6 +478,8 @@ export interface PipelineHealth {
 
 export interface CalibrationMetrics {
   total_incidents: number;
+  attributed_count?: number;
+  confirmed_attribution_count?: number;
   attribution_precision: number; // 0..100 %
   abstention_rate: number; // 0..100 %
   evidence_validity_rate: number; // 0..100 %

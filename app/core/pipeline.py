@@ -15,7 +15,7 @@ Stages:
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field as dc_field
+from dataclasses import dataclass, field as dc_field, replace as dc_replace
 from datetime import timedelta
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 import uuid
@@ -68,7 +68,7 @@ from app.core.safety import (
     assign_severity,
     propose_ladder_actions,
 )
-from app.core.slo import SloEngine
+from app.core.slo import SloEngine, compute_counter_deltas
 
 
 # ---------------------------------------------------------------------------
@@ -663,6 +663,9 @@ class IncidentPipeline(IncidentCommandPort):
             actor=ctx.actor,
             actions=action_dicts,
             rationale=f"Ordered recovery ladder plan for {inc.attribution.mechanism if inc.attribution else 'incident'}",
+            changes=ctx.changes,
+            controllers=ctx.controllers,
+            sync_windows=ctx.sync_windows,
         )
         reloaded = self._store.get_incident(inc.id)
         if reloaded is not None:
@@ -1005,6 +1008,120 @@ class IncidentPipeline(IncidentCommandPort):
             post_burn_rate=post_burn_rate,
             notes=notes,
         )
+
+    def evaluate_verification(
+        self,
+        incident_id: str,
+        actor: str,
+        slo_config: SloConfig,
+    ) -> VerificationResult:
+        """R12: measure cause-removed and symptom-resolved separately from telemetry.
+
+        Uses the R8 counter evaluator over the trailing hold window. When the cause
+        is gone but the user-visible burn continues (metastable retry storm), a
+        held load-shedding step is proposed once for approval instead of re-running
+        the revert.
+        """
+        inc = self._lifecycle._get_incident_or_404(incident_id)
+        policy = self._agent_config.verification
+        get_counters = getattr(self._metrics, "get_counter_series", None)
+        counters: List[CounterSeries] = list(get_counters() or []) if get_counters else []
+        if not counters:
+            raise DomainError(
+                ErrorCode.VALIDATION_ERROR,
+                "Automatic verification needs counter telemetry, and none is available for this incident.",
+                detail="Record operator verification with cause_removed and symptom_resolved instead.",
+            )
+
+        step_seconds = max(1, counters[0].step_seconds)
+        hold_points = max(1, (policy.hold_minutes * 60) // step_seconds)
+        tail = [dc_replace(cs, values=tuple(cs.values[-(hold_points + 1):])) for cs in counters]
+        evaluation = self._slo_engine.evaluate_counters(tail, slo_config)
+        symptom_resolved = evaluation.burn_rate <= policy.symptom_max_burn_rate
+
+        mechanism = inc.attribution.mechanism if inc.attribution else ""
+        signals = policy.cause_signals.get(mechanism, ())
+
+        def _growth(series_list: Sequence[CounterSeries]) -> float:
+            total = 0.0
+            for cs in series_list:
+                for sig in signals:
+                    if cs.name != sig["metric"]:
+                        continue
+                    if any(cs.labels.get(k) != v for k, v in sig["labels"].items()):
+                        continue
+                    deltas, _resets, _gaps = compute_counter_deltas(cs.values)
+                    total += sum(d for d in deltas if d)
+            return total
+
+        if signals:
+            cause_growth = _growth(tail)
+            cause_removed = abs(cause_growth) <= 1e-9
+            cause_note = (
+                f"cause signal for {mechanism}: +{cause_growth:g} over the last {policy.hold_minutes} min"
+            )
+        else:
+            executed = [
+                a for p in inc.plans for a in p.actions
+                if a.executed and (a.execution_result or {}).get("succeeded")
+                and not (a.execution_result or {}).get("reverted_by_controller")
+            ]
+            cause_removed = bool(executed)
+            cause_note = (
+                f"no counter signal configured for mechanism '{mechanism or 'unknown'}'; "
+                "cause judged from executed remediation (simulated)"
+            )
+
+        notes = (
+            f"Measured over {policy.hold_minutes} min hold window: user-visible error rate "
+            f"{evaluation.user_visible_error_rate:.4%}, burn {evaluation.burn_rate:.2f}x "
+            f"(resolved at <= {policy.symptom_max_burn_rate:g}x); {cause_note}."
+        )
+        result = self._lifecycle.record_verification(
+            incident_id=incident_id,
+            actor=actor,
+            cause_removed=cause_removed,
+            symptom_resolved=symptom_resolved,
+            post_error_rate=evaluation.user_visible_error_rate,
+            post_burn_rate=evaluation.burn_rate,
+            notes=notes,
+        )
+
+        if cause_removed and not symptom_resolved:
+            inc = self._lifecycle._get_incident_or_404(incident_id)
+            already = any(
+                a.action == policy.symptom_persists_action and not a.executed
+                for p in inc.plans for a in p.actions
+            )
+            if already:
+                if inc.status == IncidentStatus.PLANNING:
+                    validate_transition(inc.status, IncidentStatus.AWAITING_APPROVAL)
+                    inc.status = IncidentStatus.AWAITING_APPROVAL
+                    self._store.save_incident(inc)
+            else:
+                self._lifecycle.create_plan(
+                    incident_id=incident_id,
+                    actor=actor,
+                    actions=[
+                        {
+                            "ladder_level": policy.symptom_persists_ladder_level,
+                            "action": policy.symptom_persists_action,
+                            "target": inc.service,
+                            "idempotency_class": "idempotent",
+                            "requires_approval": True,
+                            "parameters": {
+                                "reason": "cause removed, symptom persists",
+                                "post_burn_rate": evaluation.burn_rate,
+                                "hold_minutes": policy.hold_minutes,
+                            },
+                        }
+                    ],
+                    rationale=(
+                        "Cause removed, symptom persists (metastable retry storm): held "
+                        "load-shedding step for approval; the revert is not re-run."
+                    ),
+                )
+        return result
 
     def close_incident(
         self,

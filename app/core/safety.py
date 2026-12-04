@@ -545,7 +545,7 @@ class SelfHealConflictGate(SafetyGateHandler):
                 )
 
         # Static slo.yaml self_heal_controllers block out-of-band mutations,
-        # while GitOps-native `open_revert_pr` is permitted to proceed to approval/execution.
+        # while GitOps-native PRs (`open_revert_pr`, `open_load_shed_pr`) proceed to approval/execution.
         for ctrl in ctx.safety_config.self_heal_controllers:
             if not ctrl.self_heal:
                 continue
@@ -553,7 +553,7 @@ class SelfHealConflictGate(SafetyGateHandler):
                 ctx.annotations["self_heal_suppressed_by_sync_window"] = True
                 ctx.annotations["controller"] = ctrl.name
                 continue
-            if ctx.action.action not in ("escalate", "open_revert_pr"):
+            if ctx.action.action not in ("escalate", "open_revert_pr", "open_load_shed_pr"):
                 return GuardrailVerdict(
                     allowed=False,
                     layer="safety_gate",
@@ -700,6 +700,96 @@ def build_safety_gate_chain() -> SafetyGateHandler:
         .set_next(ApprovalGate())
     )
     return head
+
+
+def evaluate_safety_gate_chain(ctx: SafetyGateContext) -> List[Dict[str, Any]]:
+    """Run all 8 safety gates non-destructively and return per-gate verdicts for UI & audit."""
+    action_copy = RecoveryAction(
+        id=ctx.action.id,
+        ladder_level=ctx.action.ladder_level,
+        action=ctx.action.action,
+        target=ctx.action.target,
+        idempotency_key=ctx.action.idempotency_key,
+        idempotency_class=ctx.action.idempotency_class,
+        parameters=dict(ctx.action.parameters),
+        dry_run=False,
+        requires_approval=ctx.action.requires_approval,
+        approved_by=ctx.action.approved_by,
+        approved_at=ctx.action.approved_at,
+        executed=ctx.action.executed,
+        executed_at=ctx.action.executed_at,
+        compensation_action=ctx.action.compensation_action,
+        evidence_ids=list(ctx.action.evidence_ids),
+    )
+    eval_ctx = SafetyGateContext(
+        incident=ctx.incident,
+        action=action_copy,
+        actor=ctx.actor,
+        now_iso=ctx.now_iso,
+        safety_config=ctx.safety_config,
+        agent_config=ctx.agent_config,
+        changes=ctx.changes,
+        controllers=ctx.controllers,
+        sync_windows=ctx.sync_windows,
+        role=ctx.role,
+        dry_run=False,
+        annotations=dict(ctx.annotations),
+    )
+
+    gate_specs: Tuple[Tuple[str, str, SafetyGateHandler, str], ...] = (
+        ("human_recency", "Human Recency Hold (<30m)", HumanRecencyGate(), "No recent human commit on target"),
+        ("emergency", "Emergency Freeze Check", EmergencyGate(), "No EMERGENCY- hold active"),
+        ("self_heal", "GitOps Self-Heal Conflict", SelfHealConflictGate(), "No conflicting self-heal controller"),
+        ("sync_window", "GitOps Sync Window", SyncWindowGate(), "No active deny sync window"),
+        ("idempotency", "Action Idempotency", IdempotencyGate(), f"Idempotent ({action_copy.idempotency_class.value})"),
+        ("blast_radius", "Blast Radius & Fleet Cascade", BlastRadiusGate(), "Blast radius within safe limit"),
+        (
+            "autonomy",
+            "Autonomy & Kill Switch",
+            AutonomyGate(),
+            f"Autonomy {ctx.agent_config.effective_autonomy(action_copy.action).value} active",
+        ),
+        (
+            "approval",
+            "Human Approval Gate",
+            ApprovalGate(),
+            f"Approved by {action_copy.approved_by}" if action_copy.approved_by else "Auto-approved at L3",
+        ),
+    )
+
+    results: List[Dict[str, Any]] = []
+    for gate_id, label, handler, ok_reason in gate_specs:
+        verdict = handler._check(eval_ctx)
+        if verdict is None:
+            results.append(
+                {
+                    "gate": gate_id,
+                    "label": label,
+                    "passed": True,
+                    "status": "pass",
+                    "severity": "pass",
+                    "reason": ok_reason,
+                    "error_code": None,
+                }
+            )
+        else:
+            is_pending = (
+                gate_id == "approval"
+                and verdict.error_code == ErrorCode.APPROVAL_REQUIRED
+                and not ctx.agent_config.kill_switch
+            )
+            results.append(
+                {
+                    "gate": gate_id,
+                    "label": label,
+                    "passed": False,
+                    "status": "pending" if is_pending else "block",
+                    "severity": "warn" if is_pending else "block",
+                    "reason": verdict.reason,
+                    "error_code": verdict.error_code.value if verdict.error_code else None,
+                }
+            )
+    return results
 
 
 # ---------------------------------------------------------------------------

@@ -202,6 +202,7 @@ def _deser_slo_eval(data: Optional[Dict[str, Any]]) -> Optional[SloEvaluation]:
                 short_error_rate=float(b["short_error_rate"]),
                 firing=bool(b["firing"]),
                 action=str(b.get("action", "page")),
+                window_eligible=bool(b.get("window_eligible", True)),
             )
             for b in (data.get("burn_rate_tiers") or [])
         ],
@@ -332,6 +333,7 @@ def _deser_plan(data: Dict[str, Any]) -> RecoveryPlan:
         edit_notes=list(data.get("edit_notes") or []),
         plan_hash=str(data.get("plan_hash", "")),
         provenance=str(data.get("provenance", "proposed")),
+        safety_gates=list(data.get("safety_gates") or []),
     )
 
 

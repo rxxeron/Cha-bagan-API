@@ -896,6 +896,8 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
         "severity": "critical" if firing_burn_incidents else "info",
         "state": "firing" if firing_burn_incidents else "clear",
         "firing": bool(firing_burn_incidents),
+        "value": len(firing_burn_incidents),
+        "threshold": 1,
         "active_incidents": firing_burn_incidents,
         "summary": (
             f"Burn-rate paging threshold crossed on {len(firing_burn_incidents)} active incident(s)."
@@ -937,6 +939,8 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
         "severity": "warning" if worker_stalled else "info",
         "state": "firing" if worker_stalled else "clear",
         "firing": worker_stalled,
+        "value": round(oldest_age_s if oldest_age_s > 0 else (hb_age_s or 0.0), 1),
+        "threshold": queue_age_threshold_s,
         "worker_heartbeat_age_seconds": hb_age_s,
         "outbox_pending": pending_count,
         "outbox_oldest_age_seconds": oldest_age_s,
@@ -978,6 +982,8 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
         "severity": "critical" if self_heal_incidents else "info",
         "state": "firing" if self_heal_incidents else "clear",
         "firing": bool(self_heal_incidents),
+        "value": len(self_heal_incidents),
+        "threshold": 1,
         "active_incidents": self_heal_incidents,
         "summary": (
             f"GitOps self-heal controller conflict detected on {len(self_heal_incidents)} incident(s); "
@@ -1901,6 +1907,28 @@ def create_app(
         )
         return payload
 
+    @api.get("/incidents/{incident_id}/gitops")
+    def get_incident_gitops(request: Request, incident_id: str) -> Dict[str, Any]:
+        """R11: PR merge state and GitOps controller sync for this incident's PR actions."""
+        container = _get_container(request)
+        inc = _get_store(container).get_incident(incident_id)
+        if inc is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        adapter = container.remediation
+        items: List[Dict[str, Any]] = []
+        for plan in inc.plans:
+            for action in plan.actions:
+                if not action.executed or not hasattr(adapter, "sync_status"):
+                    continue
+                if "/" not in action.target or not action.parameters.get("field"):
+                    continue
+                items.append({"plan_id": plan.id, "action_id": action.id, **adapter.sync_status(action)})
+        return {
+            "incident_id": incident_id,
+            "remediation_adapter": getattr(adapter, "adapter_name", "unknown"),
+            "actions": items,
+        }
+
     @api.post("/incidents/{incident_id}/verification")
     def post_verification(
         request: Request, incident_id: str, body: VerificationRequest
@@ -1910,6 +1938,26 @@ def create_app(
 
         container = _get_container(request)
         pipeline = _get_pipeline(container)
+        if body.auto or (body.cause_removed is None and body.symptom_resolved is None):
+            inc_for_slo = _get_store(container).get_incident(incident_id)
+            cfg_mgr = _get_config_manager(container)
+            svc = getattr(inc_for_slo, "service", None) or _default_service(container)
+            result = pipeline.evaluate_verification(
+                incident_id=incident_id,
+                actor=actor,
+                slo_config=cfg_mgr.get_slo(svc),
+            )
+            _emit_sse(
+                request,
+                "verification_recorded",
+                {"incident_id": incident_id, "verified": result.verified, "auto": True},
+            )
+            return serialize_domain(result)
+        if body.cause_removed is None or body.symptom_resolved is None:
+            raise DomainError(
+                ErrorCode.VALIDATION_ERROR,
+                "Provide both cause_removed and symptom_resolved, or set auto=true.",
+            )
         result = pipeline.record_verification(
             incident_id=incident_id,
             actor=actor,
@@ -2049,7 +2097,7 @@ def create_app(
         fault_id: Optional[str] = Query(default=None),
         body: Optional[ScenarioRunRequest] = None,
     ) -> Dict[str, Any]:
-        actor, role, _ = resolve_actor(request, body_actor=body.actor if body else None)
+        _, role, _ = resolve_actor(request, body_actor=body.actor if body else None)
         require_permission(role, "run_scenario")
 
         effective_dataset = (body.dataset if body and body.dataset else dataset).lower()
@@ -2075,7 +2123,7 @@ def create_app(
                 scenario_id=scenario_id,
                 dataset=effective_dataset,
                 service=effective_service,
-                actor=actor,
+                actor="auto-agent",
                 fault_id=effective_fault,
             )
         else:
@@ -2094,7 +2142,7 @@ def create_app(
                 service=effective_service,
                 slo_config=slo_cfg,
                 scenario=scenario_id,
-                actor=actor,
+                actor="auto-agent",
             )
 
         _emit_sse(
@@ -2143,7 +2191,7 @@ def create_app(
             "available": {
                 "telemetry": ["fixture", "stack"],
                 "reasoning": ["rules", "llm", "fault"],
-                "remediation": ["simulated", "git_pr"],
+                "remediation": ["simulated", "git_pr", "gitops"],
                 "store": ["sqlite", "postgres", "memory"],
                 "notifications": ["log", "webhook", "event_bus"],
                 "llm_models": supported_models,
@@ -2283,38 +2331,85 @@ def create_app(
             cfg_mgr.update_autonomy(kill_switch=False)
 
         effective_seed = body.seed if (body and body.seed is not None) else seed
-        seed_scenarios = (
-            body.scenarios
-            if (body and body.scenarios)
-            else ["A", "E"]
+        custom_scenarios = body.scenarios if (body and body.scenarios) else None
+        # Narrative default seed: A (AWAITING_APPROVAL), E (RESOLVED), F (Safety-Blocked), P (NEEDS_REVIEW), Q (Injection)
+        seed_plan: List[Tuple[str, str, bool]] = (
+            [(s, "corrected", False) for s in custom_scenarios]
+            if custom_scenarios
+            else [
+                ("A", "corrected", False),
+                ("E", "corrected", True),
+                ("F", "corrected", False),
+                ("P", "advanced", False),
+                ("Q", "advanced", False),
+            ]
         )
         seeded_incidents: List[Dict[str, Any]] = []
 
         if effective_seed:
             target_service = _default_service(container)
-            for scen_id in seed_scenarios:
+            pipeline = _get_pipeline(container)
+            for scen_id, scen_ds, mark_resolved in seed_plan:
                 if hasattr(container, "run_scenario"):
                     inc = container.run_scenario(
                         scenario_id=scen_id,
-                        dataset="corrected",
+                        dataset=scen_ds,
                         service=target_service,
-                        actor=actor,
+                        actor="auto-agent",
                     )
                 else:
                     if hasattr(container, "load_scenario"):
-                        container.load_scenario(scen_id, dataset="corrected")
+                        container.load_scenario(scen_id, dataset=scen_ds)
                     else:
                         telemetry = _get_metrics_port(container)
                         if telemetry is not None and hasattr(telemetry, "load_scenario"):
-                            telemetry.load_scenario(scen_id, dataset="corrected")
+                            telemetry.load_scenario(scen_id, dataset=scen_ds)
                     slo_cfg = cfg_mgr.get_slo(target_service) if cfg_mgr else None
-                    pipeline = _get_pipeline(container)
                     inc = pipeline.detect_and_process(
                         service=target_service,
                         slo_config=slo_cfg,
                         scenario=scen_id,
-                        actor=actor,
+                        actor="auto-agent",
                     )
+                if mark_resolved and inc.status != IncidentStatus.RESOLVED:
+                    try:
+                        if inc.active_plan:
+                            pipeline.record_approval(
+                                incident_id=inc.id,
+                                actor=actor,
+                                decision="approve",
+                                plan_id=inc.active_plan.id,
+                                reason="Baseline demo incident approved",
+                                role=role,
+                            )
+                            if inc.active_plan.actions:
+                                act = inc.active_plan.actions[0]
+                                try:
+                                    pipeline.execute_action(
+                                        incident_id=inc.id,
+                                        plan_id=inc.active_plan.id,
+                                        action_id=act.id,
+                                        actor=actor,
+                                        idempotency_key=act.idempotency_key,
+                                        role=role,
+                                    )
+                                except Exception:
+                                    pass
+                        pipeline.record_verification(
+                            incident_id=inc.id,
+                            actor=actor,
+                            cause_removed=True,
+                            symptom_resolved=True,
+                            notes="Verified baseline recovery during demo seed.",
+                        )
+                        inc = pipeline.close_incident(
+                            incident_id=inc.id,
+                            actor=actor,
+                            summary="Resolved baseline incident for demo walkthrough.",
+                            is_human=True,
+                        )
+                    except Exception:
+                        pass
                 seeded_incidents.append(
                     {
                         "scenario_id": scen_id,

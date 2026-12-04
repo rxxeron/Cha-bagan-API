@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { LogOut, Power, RotateCcw } from 'lucide-svelte';
   import type {
     AdapterConfig,
     AgentStatus,
@@ -63,7 +64,7 @@
     L0: { label: 'L0', desc: 'Observe only · Zero auto actions', cls: 'border-red-500/40 bg-red-500/15 text-red-300' },
     L1: { label: 'L1', desc: 'Propose plans · Human approves all', cls: 'border-emerald-400/35 bg-emerald-400/10 text-emerald-300' },
     L2: { label: 'L2', desc: 'Bounded auto · Idempotent safe only', cls: 'border-amber-400/40 bg-amber-400/15 text-amber-300' },
-    L3: { label: 'L3', desc: 'Autonomous · Code-enforced gates', cls: 'border-violet-400/40 bg-violet-400/15 text-violet-300' },
+    L3: { label: 'L3', desc: 'Autonomous · Code-enforced gates', cls: 'border-sky-400/40 bg-sky-400/15 text-sky-300' },
   };
 
   const currentAutonomy = $derived(autonomyMeta[agentStatus.autonomy] ?? autonomyMeta.L1);
@@ -179,9 +180,9 @@
 
         {#if openMenu === 'adapters'}
           <div class="surface-card absolute right-0 z-50 mt-2 w-76 rounded-2xl p-4 shadow-[0_24px_60px_rgba(0,0,0,0.85)]">
-            <div class="mb-3 flex items-center justify-between">
+            <div class="mb-3 flex items-center justify-between" title="PUT /config/adapters">
               <span class="font-display text-xs font-semibold text-white">Live Config Adapter Swap</span>
-              <span class="font-mono text-[10px] text-stone-500">PUT /config/adapters</span>
+              <span class="font-mono text-[11px] text-stone-400">Live swap</span>
             </div>
             <div class="space-y-3 text-xs">
               <div>
@@ -321,10 +322,7 @@
           ? 'animate-pulse border-red-400 bg-red-600 text-white shadow-lg shadow-red-600/30'
           : 'border-red-500/50 bg-red-600/90 text-white hover:bg-red-500'}"
       >
-        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-          <line x1="12" y1="2" x2="12" y2="12" />
-        </svg>
+        <Power class="h-3.5 w-3.5" />
         <span class="hidden md:inline">{agentStatus.kill_switch ? 'HALTED (L0)' : 'Kill Switch'}</span>
       </button>
 
@@ -365,9 +363,9 @@
                   openMenu = 'none';
                   onRequestResetDemo();
                 }}
-                class="flex w-full items-center justify-center rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-200 transition hover:bg-amber-400/20 disabled:opacity-40"
+                class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-200 transition-colors duration-200 hover:bg-amber-400/20 disabled:opacity-40"
               >
-                ↻ Reset Demo State (Seed)
+                <RotateCcw class="h-3.5 w-3.5" /> Reset Demo State
               </button>
               <button
                 type="button"
@@ -375,9 +373,9 @@
                   openMenu = 'none';
                   onLogout();
                 }}
-                class="flex w-full items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 font-semibold text-red-300 transition hover:bg-red-500/20"
+                class="flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 font-semibold text-red-200 transition-colors duration-200 hover:bg-red-500/20"
               >
-                Sign Out &amp; Switch Role
+                <LogOut class="h-3.5 w-3.5" /> Sign Out &amp; Switch Role
               </button>
             </div>
           </div>

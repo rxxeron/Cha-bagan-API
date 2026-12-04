@@ -199,8 +199,9 @@ class ExecuteActionRequest(BaseModel):
 class VerificationRequest(BaseModel):
     """POST /incidents/{id}/verification."""
 
-    cause_removed: bool
-    symptom_resolved: bool
+    cause_removed: Optional[bool] = None
+    symptom_resolved: Optional[bool] = None
+    auto: bool = False  # True: measure both from telemetry (R12) instead of operator judgement
     actor: Optional[str] = None
     post_error_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     post_burn_rate: Optional[float] = Field(default=None, ge=0.0)

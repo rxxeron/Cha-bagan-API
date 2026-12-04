@@ -23,6 +23,7 @@
   } from './lib/types';
   import LoginView from './components/LoginView.svelte';
   import TopBar from './components/TopBar.svelte';
+  import JudgeDemoBar from './components/JudgeDemoBar.svelte';
   import CommandCenterView, { type PanelKey } from './components/CommandCenterView.svelte';
   import IncidentSidebar from './components/IncidentSidebar.svelte';
   import IncidentWorkspace, { type TabId } from './components/IncidentWorkspace.svelte';
@@ -125,6 +126,9 @@
 
   function handleTabChange(tab: TabId) {
     activeTab = tab;
+    if (tab === 'audit') {
+      newAuditCount = 0;
+    }
     if (activeView === 'incidents' && selectedIncidentId) {
       navigateToSlug(`/ui/incidents/${encodeURIComponent(selectedIncidentId)}/${tab}`);
     }
@@ -155,6 +159,8 @@
 
   let busy = $state(false);
   let runningScenarioId = $state<string | null>(null);
+  let flashedIds = $state<string[]>([]);
+  let newAuditCount = $state(0);
   let toast = $state<ToastNotice | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -244,8 +250,12 @@
         api.getHistory(id).catch(() => []),
         api.getIncidentTimeSeries(id).catch(() => null),
       ]);
+      const prevHistLen = selectedIncident?.id === detail.id ? history.length : hist.length;
       selectedIncident = detail;
       history = hist;
+      if (activeTab !== 'audit' && hist.length > prevHistLen) {
+        newAuditCount += hist.length - prevHistLen;
+      }
       timeseries = ts;
       incidents = incidents.map((i) => (i.id === detail.id ? detail : i));
     } catch (err) {
@@ -326,7 +336,7 @@
     }
     if (preset.scenarioId) {
       await handleRunScenario(preset.scenarioId, preset.dataset);
-      if (preset.openTab) activeTab = preset.openTab;
+      goToIncidents(selectedIncidentId, preset.openTab ?? 'observe');
     }
   }
 
@@ -601,6 +611,22 @@
     }
   }
 
+  async function handleMeasureVerify() {
+    if (!selectedIncidentId) return;
+    busy = true;
+    try {
+      const res = await api.measureVerification(selectedIncidentId, ctx);
+      await refreshSelectedIncident(selectedIncidentId);
+      if (res.verified) showSuccess('Measured: cause removed and symptom resolved');
+      else if (res.cause_removed) showSuccess('Measured: cause removed, symptom persists - held load-shedding step proposed');
+      else showSuccess('Measured: cause still present - returned to planning');
+    } catch (err) {
+      showError(err, 'Measured verification unavailable');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function handleCloseIncident(summary: string) {
     if (!selectedIncidentId) return;
     busy = true;
@@ -709,7 +735,22 @@
         es.onopen = () => (sseConnected = true);
         es.onmessage = () => {
           if (!user) return;
-          api.getIncidents().then((list) => (incidents = list)).catch(() => {});
+          const prevMap = new Map(incidents.map((i) => [i.id, `${i.status}:${i.updated_at}`]));
+          api
+            .getIncidents()
+            .then((list) => {
+              const changed = list
+                .filter((i) => prevMap.get(i.id) !== `${i.status}:${i.updated_at}`)
+                .map((i) => i.id);
+              incidents = list;
+              if (changed.length > 0) {
+                flashedIds = changed;
+                setTimeout(() => {
+                  flashedIds = [];
+                }, 1600);
+              }
+            })
+            .catch(() => {});
           api.getAlerts().then((al) => (alerts = al)).catch(() => {});
           api.getAgentStatus().then((ag) => (agentStatus = ag)).catch(() => {});
           if (selectedIncidentId) refreshSelectedIncident(selectedIncidentId);
@@ -771,6 +812,14 @@
       {busy}
     />
 
+    <JudgeDemoBar
+      {runningScenarioId}
+      {busy}
+      onRequestResetDemo={requestResetDemo}
+      onRequestKillSwitch={requestKillSwitch}
+      onRunPreset={handleRunPreset}
+    />
+
     <!-- Main Commander Layout: Centralized Command Center OR Two-Pane Incident Workspace -->
     {#if activeView === 'command'}
       <CommandCenterView
@@ -808,6 +857,7 @@
       <IncidentSidebar
         {incidents}
         {selectedIncidentId}
+        {flashedIds}
         onSelectIncident={selectIncident}
         onRefresh={refreshAll}
         onOpenScenarioDrawer={() => (scenarioDrawerOpen = true)}
@@ -819,6 +869,8 @@
           sloConfig={activeSloConfig}
           {timeseries}
           {timeseriesLoading}
+          {adapters}
+          {newAuditCount}
           {activeTab}
           onTabChange={handleTabChange}
           {history}
@@ -836,6 +888,7 @@
           onRequestExecuteAction={requestExecuteAction}
           onExecuteAction={handleExecuteAction}
           onVerify={handleVerify}
+          onMeasureVerify={handleMeasureVerify}
           onCloseIncident={handleCloseIncident}
           onRefreshHistory={() => (selectedIncidentId ? refreshSelectedIncident(selectedIncidentId) : Promise.resolve())}
         />
@@ -867,9 +920,13 @@
 
     <!-- Floating Bottom-Right Toast Notification -->
     {#if toast}
-      <div class="fixed bottom-4 right-4 z-50 max-w-md rounded-xl border p-3.5 text-xs shadow-2xl backdrop-blur-md {toast.kind === 'error'
-        ? 'border-red-500/50 bg-[#1A0D12]/95 text-red-100'
-        : 'border-emerald-500/40 bg-[#0D1A16]/95 text-emerald-100'}">
+      <div
+        role={toast.kind === 'error' ? 'alert' : 'status'}
+        aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}
+        class="fixed right-4 bottom-4 z-50 max-w-md rounded-xl border p-3.5 text-xs shadow-2xl backdrop-blur-md {toast.kind === 'error'
+          ? 'border-red-500/50 bg-[#1A0D12]/95 text-red-100'
+          : 'border-emerald-500/40 bg-[#0D1A16]/95 text-emerald-100'}"
+      >
         <div class="flex items-start justify-between gap-3">
           <div class="space-y-1">
             <div class="flex flex-wrap items-center gap-1.5">

@@ -97,7 +97,8 @@
       onAuthenticated(session);
     } catch (err) {
       if (err instanceof ApiError) {
-        errorMsg = `${err.code}: ${err.message}${err.detail ? ` — ${err.detail}` : ''}`;
+        const extra = err.detail && err.detail !== err.message ? ` — ${err.detail}` : '';
+        errorMsg = `${err.code}: ${err.message}${extra}`;
       } else if (err instanceof Error) {
         errorMsg = err.message;
       } else {
@@ -150,7 +151,7 @@
           </h1>
 
           <p class="mt-3 text-xs leading-relaxed text-stone-400">
-            In a Sylhet tea garden, the <span class="text-stone-200 italic">sardar</span> tends the daily rows while the owner holds the big decisions. Bounded AI runs the mesh under code-enforced guardrails and human authority.
+            In a Sylhet tea garden, the <span class="pr-0.5 text-stone-200 italic">sardar</span> tends the daily rows while the owner holds the big decisions. Bounded AI runs the mesh under code-enforced guardrails and human authority.
           </p>
 
           <!-- Decorative Mini Mesh Constellation -->

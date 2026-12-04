@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { AlertTriangle, RotateCcw, Zap } from 'lucide-svelte';
+  import { api } from '../lib/api';
   import type { ScenarioInfo } from '../lib/types';
   import { severityClass } from '../lib/format';
   import type { TabId } from './IncidentWorkspace.svelte';
@@ -38,6 +40,8 @@
   let activeTab = $state<'I' | 'II' | 'variant'>('I');
   let part1Dataset = $state<'corrected' | 'original'>('corrected');
   let query = $state('');
+  let chaosBusy = $state<string | null>(null);
+  let chaosNotice = $state<string | null>(null);
 
   const demoPresets: DemoPreset[] = [
     { id: 'cp1-a', badge: 'CP1', label: 'Scenario A · Pool Collapse', desc: 'DestinationRule maxConnections 200→20 (SEV-1)', scenarioId: 'A', dataset: 'corrected', openTab: 'observe' },
@@ -75,6 +79,32 @@
     onClose();
     await onRunPreset(p);
   }
+
+  async function runLiveFault(fault: 'connection-pool' | 'canary-fail') {
+    chaosBusy = fault;
+    chaosNotice = null;
+    try {
+      await api.triggerLiveMeshChaos(fault);
+      chaosNotice = `Injected ${fault} on live target mesh (localhost:9100).`;
+    } catch {
+      chaosNotice = 'Live target mesh not reachable on localhost:9100.';
+    } finally {
+      chaosBusy = null;
+    }
+  }
+
+  async function runLiveHeal() {
+    chaosBusy = 'rollback';
+    chaosNotice = null;
+    try {
+      await api.executeLiveMeshRollback();
+      chaosNotice = 'Live target mesh rolled back to healthy baseline.';
+    } catch {
+      chaosNotice = 'Live target mesh not reachable on localhost:9100.';
+    } finally {
+      chaosBusy = null;
+    }
+  }
 </script>
 
 {#if open}
@@ -82,22 +112,22 @@
     class="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm"
     role="dialog"
     aria-modal="true"
-    aria-label="Scenario Runner & Judge Demo"
+    aria-label="Scenario Runner & Fault Injection"
   >
     <button type="button" class="flex-1 cursor-default" onclick={onClose} aria-label="Close drawer"></button>
 
     <div class="flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#080C0A] shadow-2xl">
-      <div class="flex items-center justify-between border-b border-white/[0.07] bg-[#0A0F0D] px-6 py-4">
+      <div class="flex items-center justify-between border-b border-white/[0.08] bg-[#0A0F0D] px-6 py-4">
         <div>
-          <h2 class="font-display text-sm font-bold text-white">Scenario Runner &amp; Judge Demo</h2>
+          <h2 class="font-display text-sm font-bold text-white">Scenario Runner &amp; Demo Controls</h2>
           <p class="mt-0.5 text-xs text-stone-400">
-            Execute any Part I (A–H), Part II (I–R), or 10 Variant scenarios through the 8-stage pipeline.
+            Run Part I (A–H), Part II (I–R), Variants, or live target fault injection.
           </p>
         </div>
         <button
           type="button"
           onclick={onClose}
-          class="rounded-lg border border-white/10 px-2.5 py-1 font-mono text-xs text-stone-400 hover:bg-white/5 hover:text-white"
+          class="rounded-lg border border-white/10 px-2.5 py-1 font-mono text-xs text-stone-300 hover:bg-white/5 hover:text-white"
         >ESC</button>
       </div>
 
@@ -105,10 +135,10 @@
         <!-- Guided Judge Demo Presets -->
         <section>
           <div class="mb-2.5 flex items-center justify-between">
-            <h3 class="font-display text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
-              Guided Judge Demo Presets
+            <h3 class="font-display text-xs font-bold tracking-wider text-emerald-300 uppercase">
+              Judge Walkthrough Presets
             </h3>
-            <span class="font-mono text-[10px] text-stone-500">1-click rubric walkthrough</span>
+            <span class="font-mono text-[11px] text-stone-400">1-click scenarios</span>
           </div>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {#each demoPresets as p (p.id)}
@@ -116,24 +146,63 @@
                 type="button"
                 disabled={busy || runningScenarioId !== null}
                 onclick={() => triggerPreset(p)}
-                class="surface-card flex items-start gap-2.5 rounded-2xl p-3 text-left transition hover:border-emerald-400/50 disabled:opacity-50"
+                class="surface-card flex items-start gap-2.5 rounded-xl p-3 text-left transition-colors duration-200 hover:border-emerald-400/50 disabled:opacity-50"
               >
                 <span
-                  class="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold {p.badge === 'OPS'
+                  class="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold {p.badge === 'OPS'
                     ? 'bg-emerald-400/15 text-emerald-300'
                     : p.badge === 'CP2'
                       ? 'bg-amber-400/15 text-amber-200'
-                      : 'bg-sky-400/15 text-sky-300'}"
+                      : 'bg-sky-400/15 text-sky-200'}"
                 >
                   {p.badge}
                 </span>
                 <div class="min-w-0">
                   <div class="text-xs font-semibold text-stone-100">{p.label}</div>
-                  <div class="mt-0.5 text-[11px] text-stone-400">{p.desc}</div>
+                  <div class="mt-0.5 text-xs text-stone-400">{p.desc}</div>
                 </div>
               </button>
             {/each}
           </div>
+        </section>
+
+        <!-- Fault Injection (Demo) — moved off main Command Center -->
+        <section class="rounded-xl border border-amber-400/30 bg-amber-400/[0.05] p-4">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <h3 class="font-display text-xs font-bold tracking-wider text-amber-200 uppercase">
+              Fault Injection (Demo · Live Target)
+            </h3>
+            <span class="font-mono text-[11px] text-stone-400">localhost:9100</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={chaosBusy !== null}
+              onclick={() => runLiveFault('connection-pool')}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-red-500/45 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
+            >
+              <Zap class="h-3.5 w-3.5" /> {chaosBusy === 'connection-pool' ? 'Injecting…' : 'Break Pool (503 UO)'}
+            </button>
+            <button
+              type="button"
+              disabled={chaosBusy !== null}
+              onclick={() => runLiveFault('canary-fail')}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-50"
+            >
+              <AlertTriangle class="h-3.5 w-3.5" /> {chaosBusy === 'canary-fail' ? 'Injecting…' : 'Break Canary'}
+            </button>
+            <button
+              type="button"
+              disabled={chaosBusy !== null}
+              onclick={runLiveHeal}
+              class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-400/25 disabled:opacity-50"
+            >
+              <RotateCcw class="h-3.5 w-3.5" /> {chaosBusy === 'rollback' ? 'Healing…' : 'Live Rollback (Heal)'}
+            </button>
+          </div>
+          {#if chaosNotice}
+            <p class="mt-2 font-mono text-[11px] text-stone-300" role="status">{chaosNotice}</p>
+          {/if}
         </section>
 
         <!-- Full Scenario Catalog -->
@@ -143,8 +212,8 @@
               <button
                 type="button"
                 onclick={() => (activeTab = 'I')}
-                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'I'
-                  ? 'bg-emerald-400/15 text-emerald-300'
+                class="rounded-lg px-3 py-1.5 font-medium transition-colors duration-200 {activeTab === 'I'
+                  ? 'bg-emerald-400/15 text-emerald-200'
                   : 'text-stone-400 hover:text-stone-200'}"
               >
                 Part I (A–H)
@@ -152,8 +221,8 @@
               <button
                 type="button"
                 onclick={() => (activeTab = 'II')}
-                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'II'
-                  ? 'bg-violet-400/15 text-violet-300'
+                class="rounded-lg px-3 py-1.5 font-medium transition-colors duration-200 {activeTab === 'II'
+                  ? 'bg-sky-400/15 text-sky-200'
                   : 'text-stone-400 hover:text-stone-200'}"
               >
                 Part II (I–R)
@@ -161,8 +230,8 @@
               <button
                 type="button"
                 onclick={() => (activeTab = 'variant')}
-                class="rounded-lg px-3 py-1.5 font-medium transition {activeTab === 'variant'
-                  ? 'bg-amber-400/15 text-amber-300'
+                class="rounded-lg px-3 py-1.5 font-medium transition-colors duration-200 {activeTab === 'variant'
+                  ? 'bg-amber-400/15 text-amber-200'
                   : 'text-stone-400 hover:text-stone-200'}"
               >
                 Variants ({variants.length})
@@ -174,12 +243,12 @@
                 <button
                   type="button"
                   onclick={() => (part1Dataset = 'corrected')}
-                  class="rounded-lg px-2 py-1 {part1Dataset === 'corrected' ? 'bg-emerald-400/20 text-emerald-300' : 'text-stone-400'}"
+                  class="rounded-lg px-2 py-1 {part1Dataset === 'corrected' ? 'bg-emerald-400/20 text-emerald-200' : 'text-stone-400'}"
                 >corrected</button>
                 <button
                   type="button"
                   onclick={() => (part1Dataset = 'original')}
-                  class="rounded-lg px-2 py-1 {part1Dataset === 'original' ? 'bg-amber-400/20 text-amber-300' : 'text-stone-400'}"
+                  class="rounded-lg px-2 py-1 {part1Dataset === 'original' ? 'bg-amber-400/20 text-amber-200' : 'text-stone-400'}"
                 >original</button>
               </div>
             {/if}
@@ -189,7 +258,8 @@
             type="search"
             bind:value={query}
             placeholder="Filter scenarios by ID, name, or mechanism..."
-            class="mb-3 w-full rounded-xl border border-white/10 bg-[#060908] px-3 py-2 text-xs text-stone-100 outline-none focus:border-emerald-400/60"
+            aria-label="Filter scenarios"
+            class="mb-3 w-full rounded-xl border border-white/10 bg-[#060908] px-3 py-2 text-xs text-stone-100 outline-none placeholder:text-stone-400 focus:border-emerald-400/60"
           />
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -198,25 +268,25 @@
                 type="button"
                 disabled={busy || runningScenarioId !== null}
                 onclick={() => triggerScenario(sc)}
-                class="surface-card group flex flex-col justify-between rounded-2xl p-3.5 text-left transition hover:border-emerald-400/50 disabled:opacity-50"
+                class="surface-card group flex flex-col justify-between rounded-xl p-3.5 text-left transition-colors duration-200 hover:border-emerald-400/50 disabled:opacity-50"
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="font-mono text-xs font-bold text-emerald-300 group-hover:text-emerald-200">
                     {sc.id}
                   </span>
                   {#if sc.expected_severity}
-                    <span class="rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-bold {severityClass(sc.expected_severity)}">
+                    <span class="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold {severityClass(sc.expected_severity)}">
                       {sc.expected_severity}
                     </span>
                   {:else if sc.part === 'variant'}
-                    <span class="rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
+                    <span class="rounded-md border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
                       VARIANT
                     </span>
                   {/if}
                 </div>
                 <div class="mt-1.5 text-xs font-semibold text-stone-100">{sc.name}</div>
                 {#if sc.description}
-                  <div class="mt-1 text-[11px] leading-relaxed text-stone-400">{sc.description}</div>
+                  <div class="mt-1 text-xs leading-relaxed text-stone-400">{sc.description}</div>
                 {/if}
               </button>
             {/each}

@@ -153,6 +153,7 @@ function normalizeBurnWindows(raw: unknown): BurnRateWindow[] {
       exhaustion_window: String(w.exhaustion_window ?? w.budget_exhaustion ?? ['~2d', '~5d', '~10d', '~30d'][idx] ?? ''),
       severity: String(w.action ?? w.severity ?? (threshold >= 6 ? 'page' : threshold >= 3 ? 'ticket' : 'log')),
       firing: Boolean(w.firing ?? w.breached ?? burnRate >= threshold),
+      window_eligible: w.window_eligible !== undefined ? Boolean(w.window_eligible) : true,
     };
   });
 }
@@ -286,13 +287,26 @@ function normalizeSafetyGates(raw: unknown): SafetyGateCheck[] {
           ? g.ok
           : g.status === 'pass' || g.verdict === 'pass'
     );
+    const isPending = !passed && (g.status === 'pending' || g.severity === 'warn');
+    let gateStatus: SafetyGateCheck['status'] = 'block';
+    let gateSeverity: SafetyGateCheck['severity'] = 'block';
+    if (passed) {
+      gateStatus = 'pass';
+      gateSeverity = 'pass';
+    } else if (isPending) {
+      gateStatus = 'pending';
+      gateSeverity = 'warn';
+    }
+    const errCode = typeof g.error_code === 'string' ? g.error_code : null;
     return {
       gate: String(g.gate ?? g.name ?? g.id ?? `gate_${idx}`),
       label: String(g.label ?? g.gate ?? g.name ?? `Gate ${idx + 1}`),
       passed,
-      blocked: !passed,
-      severity: passed ? 'pass' : g.severity === 'warn' ? 'warn' : 'block',
+      blocked: !passed && !isPending,
+      status: gateStatus,
+      severity: gateSeverity,
       reason: String(g.reason ?? g.message ?? (passed ? 'Check passed' : 'Blocked by safety policy')),
+      error_code: errCode,
     };
   });
 }
@@ -491,7 +505,11 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     attribution: normalizeAttribution(raw.attribution),
     plan: primaryPlan,
     plans: plansRaw.map((p) => normalizePlan(p)).filter(Boolean) as RecoveryPlan[],
-    verification: (raw.verification as IncidentDetail['verification']) || null,
+    verification:
+      ((raw.verification ??
+        (Array.isArray(raw.verifications) && raw.verifications.length
+          ? raw.verifications.at(-1)
+          : null)) as IncidentDetail['verification']) || null,
     trajectory: normalizeTrajectory(raw.trajectory ?? raw.agent_trajectory),
     trajectory_budget: trajectoryBudget,
     history: historyRaw.map((h, i) => ({
@@ -798,6 +816,24 @@ export const api = {
     return request(
       `/incidents/${encodeURIComponent(id)}/verification`,
       { method: 'POST', body: JSON.stringify({ ...body, actor: ctx.actor }) },
+      ctx
+    );
+  },
+
+  async measureVerification(
+    id: string,
+    ctx: RequestContext
+  ): Promise<{
+    verified: boolean;
+    cause_removed: boolean;
+    symptom_resolved: boolean;
+    post_burn_rate?: number | null;
+    notes?: string;
+    recommended_next_step?: string;
+  }> {
+    return request(
+      `/incidents/${encodeURIComponent(id)}/verification`,
+      { method: 'POST', body: JSON.stringify({ auto: true, actor: ctx.actor }) },
       ctx
     );
   },
@@ -1170,6 +1206,8 @@ export const api = {
 
     return {
       total_incidents: total,
+      attributed_count: attributed,
+      confirmed_attribution_count: confirmed,
       attribution_precision:
         res.attribution_precision != null
           ? toPctVal(res.attribution_precision, fallbackPrecision)
@@ -1245,7 +1283,7 @@ export const api = {
       severity: String(a.severity ?? 'warning'),
       status: String(a.status ?? (a.firing ? 'firing' : 'ok')),
       metric: a.metric ? String(a.metric) : undefined,
-      current_value: a.current_value as string | number | undefined,
+      current_value: (a.current_value ?? a.value) as string | number | undefined,
       threshold: a.threshold as string | number | undefined,
       description: String(a.description ?? a.summary ?? ''),
       fired_at: a.fired_at ? String(a.fired_at) : null,

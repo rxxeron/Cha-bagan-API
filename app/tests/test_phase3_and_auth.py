@@ -106,13 +106,17 @@ def test_admin_reset_wipe_and_seed(tmp_path: Path) -> None:
     assert client.get("/incidents").json()["count"] == 0
     assert client.get("/agent/status").json()["kill_switch"] is False
 
-    # Seeded reset (seed=true) populates fresh Scenarios A and E
+    # Seeded reset (seed=true) populates narrative demo mix (A, E, F, P, Q)
     seed_resp = client.post("/admin/reset", params={"seed": "true"}, headers=headers)
     assert seed_resp.status_code == 200, seed_resp.text
     incidents = client.get("/incidents").json()["incidents"]
-    assert len(incidents) == 2
+    assert len(incidents) == 5
     scenarios = {i["scenario"] for i in incidents}
-    assert scenarios == {"A", "E"}
+    assert scenarios == {"A", "E", "F", "P", "Q"}
+    statuses = {i["status"] for i in incidents}
+    assert "RESOLVED" in statuses
+    assert "AWAITING_APPROVAL" in statuses
+    assert "NEEDS_REVIEW" in statuses
 
 
 def test_config_adapters_llm_model_hotswap_and_calibration(tmp_path: Path) -> None:

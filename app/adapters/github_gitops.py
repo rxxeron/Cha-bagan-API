@@ -1,0 +1,422 @@
+"""Real GitOps remediation through GitHub pull requests (R11).
+
+The platform never writes to the live cluster. It opens a pull request against
+the mesh configuration repository that the GitOps controller watches; a named
+human reviews and merges it; the controller syncs it. This is how remediation
+avoids fighting a self-healing controller (ADR-002).
+
+Guardrails kept in code, outside any model:
+- the diff is generated deterministically from structured fields
+  (object kind/name, dotted field path, new value) - never model-written YAML;
+- only one leaf value in one object changes (a field-level patch, so a later
+  emergency commit to the same file is preserved);
+- the branch name is derived from the idempotency key, so a replay finds the
+  existing pull request instead of opening a second one;
+- the token is read from the environment and never logged or returned.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import re
+import threading
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+from app.core.models import RecoveryAction, RemediationResult
+
+from app.adapters.remediation import SimulatedClusterRemediationAdapter
+
+_BRANCH_SAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+class YamlPatchError(ValueError):
+    """The requested field could not be located unambiguously in the manifest."""
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def patch_yaml_field(
+    text: str,
+    kind: str,
+    name: str,
+    dotted_field: str,
+    new_value: str,
+) -> Tuple[str, str]:
+    """Replace one scalar leaf in one YAML document, preserving all other text.
+
+    Returns (new_text, old_value). Raises YamlPatchError when the object or
+    field is missing or ambiguous.
+    """
+    lines = text.splitlines(keepends=True)
+    # Split into documents on '---' separators.
+    docs: List[Tuple[int, int]] = []
+    start = 0
+    for i, line in enumerate(lines):
+        if line.strip() == "---":
+            docs.append((start, i))
+            start = i + 1
+    docs.append((start, len(lines)))
+
+    def _doc_matches(lo: int, hi: int) -> bool:
+        has_kind = any(re.match(rf"^kind:\s*{re.escape(kind)}\s*$", lines[j].rstrip("\r\n")) for j in range(lo, hi))
+        has_name = False
+        in_meta = False
+        for j in range(lo, hi):
+            raw = lines[j].rstrip("\r\n")
+            if re.match(r"^metadata:\s*$", raw):
+                in_meta = True
+                continue
+            if in_meta and raw and _indent(raw) == 0:
+                in_meta = False
+            if in_meta and re.match(rf"^\s+name:\s*{re.escape(name)}\s*$", raw):
+                has_name = True
+        return has_kind and has_name
+
+    matches = [(lo, hi) for lo, hi in docs if _doc_matches(lo, hi)]
+    if len(matches) != 1:
+        raise YamlPatchError(f"expected exactly one {kind}/{name} in manifest, found {len(matches)}")
+    lo, hi = matches[0]
+
+    # Field paths are relative to `spec` unless they already start with a top-level key.
+    parts = [p for p in dotted_field.split(".") if p]
+    if parts and parts[0] not in ("spec", "metadata"):
+        parts = ["spec", *parts]
+
+    cursor_lo, cursor_hi, parent_indent = lo, hi, -1
+    for depth, key in enumerate(parts):
+        found: Optional[int] = None
+        for j in range(cursor_lo, cursor_hi):
+            raw = lines[j].rstrip("\r\n")
+            if not raw.strip() or raw.lstrip().startswith("#"):
+                continue
+            ind = _indent(raw)
+            if ind <= parent_indent:
+                break
+            if re.match(rf"^\s*{re.escape(key)}:(\s|$)", raw):
+                if found is not None:
+                    raise YamlPatchError(f"field segment '{key}' is ambiguous in {kind}/{name}")
+                found = j
+        if found is None:
+            raise YamlPatchError(f"field '{dotted_field}' not found in {kind}/{name}")
+        found_indent = _indent(lines[found])
+        if depth == len(parts) - 1:
+            raw = lines[found]
+            ending = raw[len(raw.rstrip("\r\n")):]
+            body = raw.rstrip("\r\n")
+            m = re.match(rf"^(\s*{re.escape(key)}:\s*)([^#]*?)(\s*#.*)?$", body)
+            if not m or not m.group(2).strip():
+                raise YamlPatchError(f"field '{dotted_field}' is not a scalar in {kind}/{name}")
+            old_value = m.group(2).strip()
+            lines[found] = f"{m.group(1)}{new_value}{m.group(3) or ''}{ending}"
+            return "".join(lines), old_value
+        # Narrow the search to this key's children.
+        child_hi = cursor_hi
+        for j in range(found + 1, cursor_hi):
+            raw = lines[j].rstrip("\r\n")
+            if raw.strip() and not raw.lstrip().startswith("#") and _indent(raw) <= found_indent:
+                child_hi = j
+                break
+        cursor_lo, cursor_hi, parent_indent = found + 1, child_hi, found_indent
+    raise YamlPatchError(f"field '{dotted_field}' not found in {kind}/{name}")
+
+
+class GitHubPullRequestRemediationAdapter:
+    """Opens field-level pull requests on the mesh config repository via the GitHub REST API."""
+
+    def __init__(
+        self,
+        repo: str,
+        manifest_path: str,
+        base_branch: str = "main",
+        api_url: str = "https://api.github.com",
+        token_env: str = "GITHUB_TOKEN",
+        branch_prefix: str = "chabagan",
+        controller_state_url: str = "",
+        timeout_seconds: float = 15.0,
+        http_client: Optional[httpx.Client] = None,
+    ) -> None:
+        self.repo = repo
+        self.manifest_path = manifest_path
+        self.base_branch = base_branch
+        self.api_url = api_url.rstrip("/")
+        self.token_env = token_env
+        self.branch_prefix = branch_prefix
+        self.controller_state_url = controller_state_url
+        self.timeout_seconds = timeout_seconds
+        self._client = http_client
+        self._fallback = SimulatedClusterRemediationAdapter()
+        self._lock = threading.Lock()
+        self.pr_artifacts: Dict[str, Dict[str, Any]] = {}
+
+    @property
+    def adapter_name(self) -> str:
+        return "gitops"
+
+    # -- HTTP -----------------------------------------------------------------
+    def _headers(self) -> Dict[str, str]:
+        token = os.environ.get(self.token_env, "")
+        if not token:
+            raise RuntimeError(
+                f"{self.token_env} is not set; GitOps remediation needs a token with contents and "
+                "pull-request write access to the mesh config repository"
+            )
+        return {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def _http(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(timeout=self.timeout_seconds)
+        return self._client
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        resp = self._http().request(method, f"{self.api_url}{path}", headers=self._headers(), **kwargs)
+        return resp
+
+    # -- Helpers --------------------------------------------------------------
+    def _branch_for(self, action: RecoveryAction) -> str:
+        return f"{self.branch_prefix}/{_BRANCH_SAFE.sub('-', action.idempotency_key).strip('-')[:80]}"
+
+    @staticmethod
+    def _split_target(target: str) -> Optional[Tuple[str, str]]:
+        if "/" not in target:
+            return None
+        kind, name = target.split("/", 1)
+        return kind, name
+
+    def _existing_pr(self, branch: str) -> Optional[Dict[str, Any]]:
+        owner = self.repo.split("/")[0]
+        resp = self._call("GET", f"/repos/{self.repo}/pulls", params={"head": f"{owner}:{branch}", "state": "all"})
+        resp.raise_for_status()
+        prs = resp.json()
+        return prs[0] if prs else None
+
+    def _result_from_pr(
+        self, action: RecoveryAction, pr: Dict[str, Any], replayed: bool, extra: Dict[str, Any]
+    ) -> RemediationResult:
+        verb = "Found existing" if replayed else "Opened"
+        return RemediationResult(
+            action_id=action.id,
+            idempotency_key=action.idempotency_key,
+            succeeded=True,
+            dry_run=False,
+            replayed=replayed,
+            message=f"{verb} GitOps PR #{pr['number']} on {self.repo}: {pr['html_url']} (awaiting human review and merge)",
+            pr_url=pr["html_url"],
+            commit_sha=(pr.get("head") or {}).get("sha", "")[:7] or None,
+            details={"adapter": "gitops", "repo": self.repo, "pr_number": pr["number"], **extra},
+            provenance="implemented",
+        )
+
+    def _failure(self, action: RecoveryAction, message: str, extra: Optional[Dict[str, Any]] = None) -> RemediationResult:
+        return RemediationResult(
+            action_id=action.id,
+            idempotency_key=action.idempotency_key,
+            succeeded=False,
+            dry_run=action.dry_run,
+            message=message,
+            details={"adapter": "gitops", "repo": self.repo, **(extra or {})},
+            provenance="implemented",
+        )
+
+    def _pr_body(self, action: RecoveryAction, kind: str, name: str, field: str, old: str, new: str, ctx: Dict[str, Any]) -> str:
+        evidence = ", ".join(action.evidence_ids) or "see incident"
+        lines = [
+            f"Automated remediation proposed by **CHA-BAGAN OPS AI** for incident `{ctx.get('incident_id', 'unknown')}`.",
+            "",
+            f"- Object: `{kind}/{name}`",
+            f"- Field: `{field}`",
+            f"- Change: `{old}` -> `{new}`",
+            f"- Undoes commit: `{action.parameters.get('commit_sha', 'n/a')}`",
+            f"- Evidence IDs: {evidence}",
+            f"- Idempotency key: `{action.idempotency_key}`",
+            "",
+            "Only this one field is changed (field-level patch), so any later emergency commit to the same file is kept.",
+            "Merging this PR is the human approval; the GitOps controller applies it on its next sync.",
+        ]
+        return "\n".join(lines)
+
+    # -- RemediationPort --------------------------------------------------------
+    def execute_action(
+        self,
+        action: RecoveryAction,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> RemediationResult:
+        ctx = dict(context or {})
+        split = self._split_target(action.target)
+        field = str(action.parameters.get("field", ""))
+        new_value = str(action.parameters.get("to_value", ""))
+        if not split or not field or not new_value:
+            # Not a declarative config change (e.g. retry/refresh): keep it on the simulated path.
+            result = self._fallback.execute_action(action, context=ctx)
+            result.details = {**result.details, "gitops_note": "no manifest field to patch; handled by simulated adapter"}
+            return result
+        kind, name = split
+        branch = self._branch_for(action)
+
+        try:
+            # Idempotent replay: the branch name is derived from the idempotency key.
+            existing = None if action.dry_run else self._existing_pr(branch)
+            if existing:
+                return self._result_from_pr(action, existing, replayed=True, extra={"branch": branch})
+
+            file_resp = self._call(
+                "GET", f"/repos/{self.repo}/contents/{self.manifest_path}", params={"ref": self.base_branch}
+            )
+            file_resp.raise_for_status()
+            file_json = file_resp.json()
+            current = base64.b64decode(file_json["content"]).decode("utf-8")
+            try:
+                patched, old_value = patch_yaml_field(current, kind, name, field, new_value)
+            except YamlPatchError as exc:
+                return self._failure(action, f"Cannot build GitOps patch: {exc}")
+            if old_value == new_value:
+                return RemediationResult(
+                    action_id=action.id,
+                    idempotency_key=action.idempotency_key,
+                    succeeded=True,
+                    dry_run=action.dry_run,
+                    message=f"{kind}/{name} {field} is already {new_value} on {self.base_branch}; no PR needed",
+                    details={"adapter": "gitops", "repo": self.repo, "no_op": True},
+                    provenance="implemented",
+                )
+            diff = f"--- a/{self.manifest_path}\n+++ b/{self.manifest_path}\n- {field}: {old_value}\n+ {field}: {new_value}"
+            if action.dry_run:
+                return RemediationResult(
+                    action_id=action.id,
+                    idempotency_key=action.idempotency_key,
+                    succeeded=True,
+                    dry_run=True,
+                    message=f"[DRY-RUN] Would open PR on {self.repo} changing {kind}/{name} {field}: {old_value} -> {new_value}",
+                    details={"adapter": "gitops", "repo": self.repo, "branch": branch, "diff": diff},
+                    provenance="implemented",
+                )
+
+            base_ref = self._call("GET", f"/repos/{self.repo}/git/ref/heads/{self.base_branch}")
+            base_ref.raise_for_status()
+            base_sha = base_ref.json()["object"]["sha"]
+            ref_resp = self._call("POST", f"/repos/{self.repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": base_sha})
+            if ref_resp.status_code not in (201, 422):  # 422: branch already exists from an interrupted attempt
+                ref_resp.raise_for_status()
+
+            commit_message = (
+                f"fix(mesh): set {kind}/{name} {field} {old_value} -> {new_value}\n\n"
+                f"Incident: {ctx.get('incident_id', 'unknown')}\nIdempotency-Key: {action.idempotency_key}"
+            )
+            put_resp = self._call(
+                "PUT",
+                f"/repos/{self.repo}/contents/{self.manifest_path}",
+                json={
+                    "message": commit_message,
+                    "content": base64.b64encode(patched.encode("utf-8")).decode("ascii"),
+                    "sha": file_json["sha"],
+                    "branch": branch,
+                },
+            )
+            put_resp.raise_for_status()
+            commit_sha = put_resp.json()["commit"]["sha"]
+
+            pr_resp = self._call(
+                "POST",
+                f"/repos/{self.repo}/pulls",
+                json={
+                    "title": f"[CHA-BAGAN] {kind}/{name}: {field} {old_value} -> {new_value}",
+                    "head": branch,
+                    "base": self.base_branch,
+                    "body": self._pr_body(action, kind, name, field, old_value, new_value, ctx),
+                },
+            )
+            pr_resp.raise_for_status()
+            pr = pr_resp.json()
+            artifact = {
+                "pr_number": pr["number"],
+                "pr_url": pr["html_url"],
+                "branch": branch,
+                "commit_sha": commit_sha,
+                "diff": diff,
+                "strategy": "targeted_field_patch",
+            }
+            with self._lock:
+                self.pr_artifacts[action.id] = artifact
+            result = self._result_from_pr(action, pr, replayed=False, extra=artifact)
+            result.commit_sha = commit_sha[:7]
+            return result
+        except (httpx.HTTPError, RuntimeError, KeyError) as exc:
+            return self._failure(action, f"GitOps PR could not be opened: {type(exc).__name__}: {exc}", {"branch": branch})
+
+    def compensate_action(
+        self,
+        action: RecoveryAction,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> RemediationResult:
+        branch = self._branch_for(action)
+        try:
+            pr = self._existing_pr(branch)
+            if pr and pr.get("state") == "open":
+                self._call("PATCH", f"/repos/{self.repo}/pulls/{pr['number']}", json={"state": "closed"}).raise_for_status()
+                msg = f"Closed GitOps PR #{pr['number']} (compensation)"
+            elif pr and pr.get("merged_at"):
+                msg = f"PR #{pr['number']} was already merged; compensation needs a revert PR from a human"
+            else:
+                msg = "No open GitOps PR to compensate"
+            return RemediationResult(
+                action_id=action.id,
+                idempotency_key=action.idempotency_key,
+                succeeded=True,
+                dry_run=False,
+                message=msg,
+                details={"adapter": "gitops", "compensated": True, "branch": branch},
+                provenance="implemented",
+            )
+        except (httpx.HTTPError, RuntimeError) as exc:
+            return self._failure(action, f"Compensation failed: {exc}", {"branch": branch})
+
+    # -- Sync status (merge -> controller sync) -------------------------------
+    def sync_status(self, action: RecoveryAction) -> Dict[str, Any]:
+        """Report PR merge state and whether the GitOps controller has synced the merge."""
+        branch = self._branch_for(action)
+        status: Dict[str, Any] = {"branch": branch, "repo": self.repo}
+        try:
+            pr = self._existing_pr(branch)
+        except (httpx.HTTPError, RuntimeError) as exc:
+            return {**status, "error": str(exc)}
+        if not pr:
+            return {**status, "pr": None}
+        merge_sha = pr.get("merge_commit_sha") if pr.get("merged_at") else None
+        status.update(
+            {
+                "pr_number": pr["number"],
+                "pr_url": pr["html_url"],
+                "pr_state": pr["state"],
+                "merged": bool(pr.get("merged_at")),
+                "merged_at": pr.get("merged_at"),
+                "merged_by": (pr.get("merged_by") or {}).get("login"),
+                "merge_commit_sha": merge_sha,
+            }
+        )
+        if self.controller_state_url:
+            try:
+                ctrl = self._http().get(self.controller_state_url).json()
+                synced = ctrl.get("synced_revision")
+                status["controller"] = {
+                    "name": ctrl.get("controller"),
+                    "synced_revision": synced,
+                    "last_sync_at": ctrl.get("last_sync_at"),
+                    "self_heal": ctrl.get("self_heal"),
+                }
+                in_sync = bool(merge_sha and synced == merge_sha)
+                if merge_sha and not in_sync and synced:
+                    cmp = self._call("GET", f"/repos/{self.repo}/compare/{merge_sha}...{synced}")
+                    in_sync = cmp.status_code == 200 and cmp.json().get("status") in ("ahead", "identical")
+                status["sync_confirmed"] = in_sync
+            except (httpx.HTTPError, ValueError, RuntimeError) as exc:
+                status["controller"] = {"error": str(exc)}
+                status["sync_confirmed"] = False
+        return status
