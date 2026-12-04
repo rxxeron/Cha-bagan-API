@@ -75,6 +75,17 @@ def test_all_10_advanced_variants_end_to_end(tmp_path: Path, variant_id: str) ->
     if payload.get("provenance"):
         assert payload["provenance"] in VALID_PROVENANCE
 
+    # Assert variant-specific domain outcomes (not just non-null)
+    if variant_id == "outlier-partial":
+        assert inc["attribution"]["mechanism"] == "mesh_partial_outlier_ejection"
+        assert inc["slo_evaluation"]["paging"] is False
+        assert inc["slo_evaluation"]["latency_sli_breached"] is True
+    elif variant_id == "outlier-full":
+        assert inc["attribution"]["mechanism"] == "mesh_no_healthy_upstream"
+        assert inc["slo_evaluation"]["paging"] is True
+    elif variant_id == "http2":
+        assert inc["attribution"]["mechanism"] == "mesh_http2_active_overflow"
+
 
 def test_incident_timeseries_endpoint_72h_and_thresholds(tmp_path: Path) -> None:
     client, container = _make_client(tmp_path)

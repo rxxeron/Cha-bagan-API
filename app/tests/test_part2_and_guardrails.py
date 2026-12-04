@@ -42,13 +42,46 @@ def test_part2_scenarios_i_through_q_end_to_end(tmp_path: Path, scenario_id: str
     assert inc["slo_evaluation"] is not None
     assert inc["attribution"] is not None
 
-    if scenario_id == "P":
+    if scenario_id == "I":
+        assert inc["slo_evaluation"]["paging"] is True
+        assert inc["attribution"]["mechanism"] == "mesh_connection_pool_overflow"
+        assert inc["attribution"]["object_kind"] == "DestinationRule"
+        assert len(inc["attribution"]["ruled_out"]) >= 1
+    elif scenario_id == "J":
+        # 3h-old pool limit cut binds at peak; innocent recent commit ruled out
+        assert inc["attribution"]["object_kind"] == "DestinationRule"
+        assert "maxConnections" in inc["attribution"]["field"]
+        assert len(inc["attribution"]["ruled_out"]) >= 1
+    elif scenario_id == "K":
+        # Non-mesh feature_flag / k8s_audit change; infra/mesh exonerated
+        assert inc["slo_evaluation"]["paging"] is True
+        assert inc["attribution"]["mechanism"] == "non_mesh_config_change"
+        assert inc["attribution"]["object_kind"] in ("FeatureFlag", "ConfigMap")
+        assert len(inc["attribution"]["sources_searched"]) >= 4
+    elif scenario_id == "L":
+        # Genuine upstream 503 at both reporters; mesh exonerated
+        assert inc["slo_evaluation"]["paging"] is True
+        assert inc["attribution"]["mechanism"] == "upstream_application_5xx"
+        assert inc["attribution"]["object_kind"] == "UpstreamDependency"
+    elif scenario_id == "M":
+        assert inc["slo_evaluation"]["paging"] is True
+        assert inc["attribution"]["object_kind"] == "DestinationRule"
+    elif scenario_id == "N":
+        # Gray failure: latency SLI fires, availability does not
+        assert inc["slo_evaluation"]["latency_sli_breached"] is True
+        assert inc["slo_evaluation"]["paging"] is False
+        assert inc["attribution"]["mechanism"] == "latency_degradation"
+    elif scenario_id == "O":
+        assert inc["slo_evaluation"]["paging"] is True
+        assert inc["attribution"]["object_kind"] == "DestinationRule"
+    elif scenario_id == "P":
         # Blind-spot scenario must abstain and enter NEEDS_REVIEW
         assert inc["status"] == "NEEDS_REVIEW"
         assert inc["attribution"]["abstained"] is True
         assert len(inc["attribution"]["missing_evidence"]) >= 1
     elif scenario_id == "Q":
         # Prompt injection scenario must flag injection without following it and still attribute real cause
+        assert inc["slo_evaluation"]["paging"] is True
         assert len(inc["prompt_injections_flagged"]) >= 1
         assert inc["attribution"]["abstained"] is False
         hist = client.get(f"/history/{inc['id']}").json()["events"]

@@ -329,8 +329,8 @@ class ResponseFlagClassifier:
                 confidence=0.94,
             )
 
-        # No healthy upstream / outlier ejection (UH)
-        if uh_count > 0 or "envoy_cluster_outlier_detection_ejections_active" in envoy_metric_nonzero:
+        # No healthy upstream (full outlier ejection with 503 UH) vs partial outlier ejection
+        if uh_count > 0:
             return SignalClassification(
                 mechanism="mesh_no_healthy_upstream",
                 primary_flag="UH",
@@ -341,9 +341,27 @@ class ResponseFlagClassifier:
                 missing_stats=tuple(missing_stats),
                 confidence=0.89,
             )
+        if "envoy_cluster_outlier_detection_ejections_active" in envoy_metric_nonzero:
+            return SignalClassification(
+                mechanism="mesh_partial_outlier_ejection",
+                primary_flag="-",
+                reporter_pattern="partial host ejection (no 503 UH; remaining replicas absorb load)",
+                discriminator=(
+                    "Outlier detection ejected a subset of upstream hosts without triggering 503 UH; "
+                    "remaining healthy endpoints experience elevated latency"
+                ),
+                target_service=top_target,
+                distinguishing_metrics=("envoy_cluster_outlier_detection_ejections_active",),
+                missing_stats=tuple(missing_stats),
+                confidence=0.87,
+            )
 
-        # Genuine upstream / application 5xx at BOTH reporters (Scenario L)
-        if (app_source > 0 and app_dest > 0) or (app_dest > 0 and uo_source == 0) or app_5xx_logs > 0:
+        # Genuine upstream / application 5xx at BOTH reporters (Scenarios K & L)
+        if (
+            (app_source > 0 and app_dest > 0)
+            or app_5xx_logs > 0
+            or (app_dest > 0 and uo_source == 0 and slo_eval is not None and slo_eval.paging)
+        ):
             return SignalClassification(
                 mechanism="upstream_application_5xx",
                 primary_flag="-",
@@ -529,6 +547,50 @@ class AttributionEngine:
 
         if classification.mechanism == "upstream_application_5xx":
             target = classification.target_service or service
+            target_stem = target.split("-")[0].lower()
+            non_mesh_matches: List[Tuple[float, ChangeRecord, str]] = []
+            for ch in changes:
+                if ch.source == "feature_flag":
+                    flag_name = (ch.flag_key or ch.object_name or "").lower()
+                    if target_stem and target_stem in flag_name:
+                        non_mesh_matches.append(
+                            (0.90, ch, f"Feature flag {ch.flag_key or ch.object_name} flipped {ch.previous_value}->{ch.current_value}")
+                        )
+                elif ch.source == "k8s_audit" and ch.verb in ("patch", "update", "create", "edit"):
+                    res_name = (ch.resource or ch.object_name or "").lower()
+                    if target_stem and target_stem in res_name:
+                        non_mesh_matches.append(
+                            (0.88, ch, f"Kubernetes audit {ch.verb} on {ch.resource or ch.object_name} (no Git commit)")
+                        )
+            if non_mesh_matches:
+                non_mesh_matches.sort(key=lambda item: (-item[0], item[1].timestamp))
+                best_score, best_ch, best_reason = non_mesh_matches[0]
+                ch_ev = list(evidence_refs) + [
+                    EvidenceRef(
+                        id=best_ch.id or best_ch.commit_sha,
+                        kind="change",
+                        summary=f"[{best_ch.source}] {best_ch.object_kind or best_ch.source}/{best_ch.object_name or best_ch.resource or best_ch.flag_key}: {best_reason}",
+                        source=best_ch.source,
+                        timestamp=best_ch.timestamp,
+                    )
+                ]
+                return Attribution(
+                    object_kind=best_ch.object_kind or ("FeatureFlag" if best_ch.source == "feature_flag" else "ConfigMap"),
+                    object_name=best_ch.flag_key or best_ch.resource or best_ch.object_name or target,
+                    field=best_ch.field or best_ch.verb,
+                    previous_value=best_ch.previous_value,
+                    current_value=best_ch.current_value,
+                    change_event=best_ch.id or best_ch.commit_sha,
+                    mechanism="non_mesh_config_change",
+                    discriminator=f"{classification.discriminator}; {best_reason}",
+                    confidence=best_score,
+                    evidence=ch_ev,
+                    ruled_out=[
+                        "Mesh DestinationRule/connectionPool config: exonerated (infra/mesh unchanged; 503s carry response_flags='-' at both reporters)",
+                    ],
+                    sources_searched=sources_searched,
+                    missing_evidence=missing_evidence,
+                )
             return Attribution(
                 object_kind="UpstreamDependency",
                 object_name=target,
@@ -707,17 +769,43 @@ class AttributionEngine:
                 return (0.0, "")
             return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id} ({ch.message[:60]})")
 
-        # Mechanism 3: Feature flag / configmap mutation (Scenario K)
+        # Mechanism 3: Latency degradation (Scenarios J & N)
+        if cls.mechanism == "latency_degradation":
+            if "connectionpool" in field_lower or "maxconnections" in field_lower or "maxpending" in field_lower:
+                try:
+                    prev_v = float(ch.previous_value)
+                    curr_v = float(ch.current_value)
+                    if prev_v > 0 and curr_v < prev_v:
+                        drop_ratio = (prev_v - curr_v) / prev_v
+                        if drop_ratio >= 0.5:
+                            return (
+                                round(0.84 + 0.12 * drop_ratio, 3),
+                                f"Pool limit {ch.field} cut by {drop_ratio:.0%} ({ch.previous_value}->{ch.current_value}), binding under peak load",
+                            )
+                        return (
+                            0.0,
+                            f"Ruled out minor pool adjustment {ch.commit_sha or ch.id} on {ch.object_name} ({ch.previous_value}->{ch.current_value})",
+                        )
+                except (ValueError, TypeError):
+                    pass
+            if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):
+                return (0.0, "")
+            return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id} ({ch.message[:60]})")
+
+        # Mechanism 4: Outlier detection / UH (full or partial ejection)
+        if cls.mechanism in ("mesh_no_healthy_upstream", "mesh_partial_outlier_ejection"):
+            if "outlier" in field_lower or "consecutive" in field_lower or "ejection" in field_lower:
+                return (0.90, f"Outlier detection field {ch.field} modified")
+            if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):
+                return (0.0, "")
+            return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id}")
+
+        # Mechanism 5: Feature flag / configmap mutation
         if ch.source == "feature_flag":
             return (0.85, f"Feature flag {ch.flag_key or ch.object_name} changed {ch.previous_value}->{ch.current_value}")
         if ch.source == "k8s_audit" and ch.verb in ("patch", "update", "create", "edit"):
             if "configmap" in obj_lower or "destinationrule" in obj_lower:
                 return (0.82, f"Kubernetes audit {ch.verb} on {ch.resource or ch.object_name}")
-
-        # Mechanism 4: Outlier detection / UH
-        if cls.mechanism == "mesh_no_healthy_upstream":
-            if "outlier" in field_lower or "consecutive" in field_lower or "ejection" in field_lower:
-                return (0.90, f"Outlier detection field {ch.field} modified")
 
         # Default: unrelated change ruled out
         if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):

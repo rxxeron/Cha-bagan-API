@@ -537,21 +537,37 @@ class SloEngine:
                         for a, b in zip(existing, deltas)
                     ]
 
-        # Select edge/service request series (prefer destination_service == config.service)
-        svc_series = [
+        # Select aggregate edge/service request series (excluding per-pod/per-route sub-series)
+        dest_agg = [
             (cs, d)
             for cs, d in req_series
             if cs.labels.get("destination_service") == config.service
+            and "pod" not in cs.labels
+            and "route" not in cs.labels
         ]
-        if not svc_series:
-            svc_series = req_series
-
-        # Prefer reporter="destination" for edge-level user-visible view when both exist
-        reporters_present = {cs.labels.get("reporter", "") for cs, _ in svc_series}
+        reporters_present = {cs.labels.get("reporter", "") for cs, _ in dest_agg}
         if "destination" in reporters_present:
-            edge_series = [(cs, d) for cs, d in svc_series if cs.labels.get("reporter") == "destination"]
+            edge_series = [(cs, d) for cs, d in dest_agg if cs.labels.get("reporter") == "destination"]
         else:
-            edge_series = svc_series
+            edge_series = list(dest_agg)
+
+        # Include caller-side 5xx failures emitted by config.service to critical upstreams
+        # when the edge destination aggregate does not already carry 503s.
+        has_edge_503 = any(
+            str(cs.labels.get("response_code", "")) == "503" for cs, _ in edge_series
+        )
+        if not has_edge_503:
+            src_5xx = [
+                (cs, d)
+                for cs, d in req_series
+                if cs.labels.get("source_workload") == config.service
+                and cs.labels.get("reporter") == "source"
+                and str(cs.labels.get("response_code", "")).startswith("5")
+            ]
+            edge_series.extend(src_5xx)
+
+        if not edge_series:
+            edge_series = req_series
 
         num_points = max((len(d) for _, d in edge_series), default=0)
 
