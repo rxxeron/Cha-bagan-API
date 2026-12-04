@@ -289,6 +289,9 @@ export interface VerificationRecord {
   verified_at?: string;
   notes?: string;
   budget_consumed_pct?: number;
+  post_error_rate?: number | null;
+  post_burn_rate?: number | null;
+  recommended_next_step?: string;
 }
 
 export interface GuardrailVerdict {

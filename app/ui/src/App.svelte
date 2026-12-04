@@ -611,6 +611,22 @@
     }
   }
 
+  async function handleMeasureVerify() {
+    if (!selectedIncidentId) return;
+    busy = true;
+    try {
+      const res = await api.measureVerification(selectedIncidentId, ctx);
+      await refreshSelectedIncident(selectedIncidentId);
+      if (res.verified) showSuccess('Measured: cause removed and symptom resolved');
+      else if (res.cause_removed) showSuccess('Measured: cause removed, symptom persists - held load-shedding step proposed');
+      else showSuccess('Measured: cause still present - returned to planning');
+    } catch (err) {
+      showError(err, 'Measured verification unavailable');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function handleCloseIncident(summary: string) {
     if (!selectedIncidentId) return;
     busy = true;
@@ -872,6 +888,7 @@
           onRequestExecuteAction={requestExecuteAction}
           onExecuteAction={handleExecuteAction}
           onVerify={handleVerify}
+          onMeasureVerify={handleMeasureVerify}
           onCloseIncident={handleCloseIncident}
           onRefreshHistory={() => (selectedIncidentId ? refreshSelectedIncident(selectedIncidentId) : Promise.resolve())}
         />

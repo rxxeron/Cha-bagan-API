@@ -286,7 +286,7 @@ class VerificationPolicy:
     symptom_max_burn_rate: float = 1.0
     # mechanism -> list of {metric: <name>, labels: {k: v}} whose growth means the cause is still present
     cause_signals: Dict[str, Tuple[Dict[str, Any], ...]] = dc_field(default_factory=dict)
-    symptom_persists_action: str = "load_shed_retries"
+    symptom_persists_action: str = "open_load_shed_pr"
     symptom_persists_ladder_level: str = "circuit_break"
 
 

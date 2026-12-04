@@ -36,6 +36,7 @@ from app.adapters.reasoning import (
     FaultReplayReasoningAdapter,
     OllamaLLMReasoningAdapter,
 )
+from app.adapters.github_gitops import GitHubPullRequestRemediationAdapter
 from app.adapters.remediation import (
     GitPRRemediationAdapter,
     SimulatedClusterRemediationAdapter,
@@ -134,7 +135,15 @@ class RuntimeContainer:
         self._remediation_adapters: Dict[str, Any] = {
             "simulated": SimulatedClusterRemediationAdapter(),
             "git_pr": GitPRRemediationAdapter(repo_base_url=repo_url),
-            "gitops": GitPRRemediationAdapter(repo_base_url=repo_url),
+            "gitops": GitHubPullRequestRemediationAdapter(
+                repo=str(gitops_cfg.get("repo") or ""),
+                manifest_path=str(gitops_cfg.get("manifest_path", "k8s/istio-mesh.yaml")),
+                base_branch=str(gitops_cfg.get("base_branch", "main")),
+                api_url=str(gitops_cfg.get("api_url", "https://api.github.com")),
+                token_env=str(gitops_cfg.get("token_env", "GITHUB_TOKEN")),
+                branch_prefix=str(gitops_cfg.get("branch_prefix", "chabagan")),
+                controller_state_url=str(gitops_cfg.get("controller_state_url") or ""),
+            ),
         }
 
         self.event_bus = DomainEventBus()
@@ -260,6 +269,7 @@ __all__ = [
     "FaultReplayReasoningAdapter",
     "FixedClock",
     "FixtureTelemetryAdapter",
+    "GitHubPullRequestRemediationAdapter",
     "GitPRRemediationAdapter",
     "LiveStackTelemetryAdapter",
     "OllamaLLMReasoningAdapter",

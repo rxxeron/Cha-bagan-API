@@ -1907,6 +1907,28 @@ def create_app(
         )
         return payload
 
+    @api.get("/incidents/{incident_id}/gitops")
+    def get_incident_gitops(request: Request, incident_id: str) -> Dict[str, Any]:
+        """R11: PR merge state and GitOps controller sync for this incident's PR actions."""
+        container = _get_container(request)
+        inc = _get_store(container).get_incident(incident_id)
+        if inc is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        adapter = container.remediation
+        items: List[Dict[str, Any]] = []
+        for plan in inc.plans:
+            for action in plan.actions:
+                if not action.executed or not hasattr(adapter, "sync_status"):
+                    continue
+                if "/" not in action.target or not action.parameters.get("field"):
+                    continue
+                items.append({"plan_id": plan.id, "action_id": action.id, **adapter.sync_status(action)})
+        return {
+            "incident_id": incident_id,
+            "remediation_adapter": getattr(adapter, "adapter_name", "unknown"),
+            "actions": items,
+        }
+
     @api.post("/incidents/{incident_id}/verification")
     def post_verification(
         request: Request, incident_id: str, body: VerificationRequest
@@ -2169,7 +2191,7 @@ def create_app(
             "available": {
                 "telemetry": ["fixture", "stack"],
                 "reasoning": ["rules", "llm", "fault"],
-                "remediation": ["simulated", "git_pr"],
+                "remediation": ["simulated", "git_pr", "gitops"],
                 "store": ["sqlite", "postgres", "memory"],
                 "notifications": ["log", "webhook", "event_bus"],
                 "llm_models": supported_models,

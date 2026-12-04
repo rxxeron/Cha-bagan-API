@@ -545,7 +545,7 @@ class SelfHealConflictGate(SafetyGateHandler):
                 )
 
         # Static slo.yaml self_heal_controllers block out-of-band mutations,
-        # while GitOps-native `open_revert_pr` is permitted to proceed to approval/execution.
+        # while GitOps-native PRs (`open_revert_pr`, `open_load_shed_pr`) proceed to approval/execution.
         for ctrl in ctx.safety_config.self_heal_controllers:
             if not ctrl.self_heal:
                 continue
@@ -553,7 +553,7 @@ class SelfHealConflictGate(SafetyGateHandler):
                 ctx.annotations["self_heal_suppressed_by_sync_window"] = True
                 ctx.annotations["controller"] = ctrl.name
                 continue
-            if ctx.action.action not in ("escalate", "open_revert_pr"):
+            if ctx.action.action not in ("escalate", "open_revert_pr", "open_load_shed_pr"):
                 return GuardrailVerdict(
                     allowed=False,
                     layer="safety_gate",

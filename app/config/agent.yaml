@@ -60,7 +60,7 @@ guardrails:
 verification:               # R12: cause removed vs symptom resolved, measured by the R8 counter evaluator
   hold_minutes: 15          # trailing window that must stay clean before a check counts as passed
   symptom_max_burn_rate: 1.0  # user-visible burn at or below this over the hold window = symptom resolved
-  symptom_persists_action: load_shed_retries   # held step proposed when the cause is gone but errors continue
+  symptom_persists_action: open_load_shed_pr   # held GitOps PR (retry budget / load shedding) when the cause is gone but errors continue
   symptom_persists_ladder_level: circuit_break
   cause_signals:            # growth of any matching counter during the hold window = cause still present
     mesh_connection_pool_overflow:

@@ -495,7 +495,11 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     attribution: normalizeAttribution(raw.attribution),
     plan: primaryPlan,
     plans: plansRaw.map((p) => normalizePlan(p)).filter(Boolean) as RecoveryPlan[],
-    verification: (raw.verification as IncidentDetail['verification']) || null,
+    verification:
+      ((raw.verification ??
+        (Array.isArray(raw.verifications) && raw.verifications.length
+          ? raw.verifications[raw.verifications.length - 1]
+          : null)) as IncidentDetail['verification']) || null,
     trajectory: normalizeTrajectory(raw.trajectory ?? raw.agent_trajectory),
     trajectory_budget: trajectoryBudget,
     history: historyRaw.map((h, i) => ({
@@ -802,6 +806,24 @@ export const api = {
     return request(
       `/incidents/${encodeURIComponent(id)}/verification`,
       { method: 'POST', body: JSON.stringify({ ...body, actor: ctx.actor }) },
+      ctx
+    );
+  },
+
+  async measureVerification(
+    id: string,
+    ctx: RequestContext
+  ): Promise<{
+    verified: boolean;
+    cause_removed: boolean;
+    symptom_resolved: boolean;
+    post_burn_rate?: number | null;
+    notes?: string;
+    recommended_next_step?: string;
+  }> {
+    return request(
+      `/incidents/${encodeURIComponent(id)}/verification`,
+      { method: 'POST', body: JSON.stringify({ auto: true, actor: ctx.actor }) },
       ctx
     );
   },

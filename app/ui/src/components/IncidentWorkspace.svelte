@@ -56,6 +56,7 @@
       isReplay?: boolean
     ) => Promise<Record<string, unknown> | null>;
     onVerify: (causeRemoved: boolean, symptomResolved: boolean, notes: string) => Promise<void>;
+    onMeasureVerify?: () => Promise<void>;
     onCloseIncident: (summary: string) => Promise<void>;
     onRefreshHistory: () => Promise<void>;
   }
@@ -84,6 +85,7 @@
     onRequestExecuteAction,
     onExecuteAction,
     onVerify,
+    onMeasureVerify,
     onCloseIncident,
     onRefreshHistory,
   }: Props = $props();
@@ -349,6 +351,7 @@
         {onRequestExecuteAction}
         {onExecuteAction}
         {onVerify}
+        {onMeasureVerify}
         {onCloseIncident}
         {busy}
       />

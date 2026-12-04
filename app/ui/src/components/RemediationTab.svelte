@@ -33,6 +33,7 @@
       isReplay?: boolean
     ) => Promise<Record<string, unknown> | null>;
     onVerify: (causeRemoved: boolean, symptomResolved: boolean, notes: string) => Promise<void>;
+    onMeasureVerify?: () => Promise<void>;
     onCloseIncident: (summary: string) => Promise<void>;
     busy: boolean;
   }
@@ -44,6 +45,7 @@
     onRequestExecuteAction,
     onExecuteAction,
     onVerify,
+    onMeasureVerify,
     onCloseIncident,
     busy,
   }: Props = $props();
@@ -520,6 +522,24 @@
           <h3 class="font-display text-sm font-bold text-stone-100">5. Recovery Verification</h3>
         </div>
         <div class="space-y-2.5 text-xs">
+          {#if onMeasureVerify}
+            <button
+              type="button"
+              disabled={busy || !isExecuted || isClosed}
+              onclick={() => onMeasureVerify?.()}
+              title="R12: measure cause_removed and symptom_resolved from counter telemetry over the hold window"
+              class="w-full rounded-xl border border-sky-400/45 bg-sky-400/15 px-3 py-2 text-xs font-bold text-sky-200 transition-colors duration-200 hover:bg-sky-400/25 disabled:opacity-40"
+            >
+              Measure from telemetry
+            </button>
+            {#if incident.verification?.notes && incident.verification?.post_burn_rate != null}
+              <p class="rounded-lg border border-white/10 bg-[#060908] px-3 py-2 font-mono text-[11px] leading-relaxed text-stone-300">
+                <span class="mr-1 rounded bg-sky-400/15 px-1.5 py-0.5 text-sky-200">measured</span>
+                {incident.verification.notes}
+              </p>
+            {/if}
+            <p class="text-[11px] text-stone-400">Or record the operator's own judgement:</p>
+          {/if}
           <label class="flex cursor-pointer items-center gap-2 text-stone-200">
             <input type="checkbox" bind:checked={causeRemoved} disabled={!isExecuted || isClosed} class="h-4 w-4 accent-emerald-400" />
             <span class="font-mono">cause_removed</span>

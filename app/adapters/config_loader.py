@@ -349,7 +349,7 @@ def _parse_verification_policy(raw: Dict[str, Any]) -> VerificationPolicy:
         hold_minutes=int(raw.get("hold_minutes", 15)),
         symptom_max_burn_rate=float(raw.get("symptom_max_burn_rate", 1.0)),
         cause_signals=signals,
-        symptom_persists_action=str(raw.get("symptom_persists_action", "load_shed_retries")),
+        symptom_persists_action=str(raw.get("symptom_persists_action", "open_load_shed_pr")),
         symptom_persists_ladder_level=str(raw.get("symptom_persists_ladder_level", "circuit_break")),
     )
 
@@ -486,6 +486,15 @@ def load_adapters_config(config_dir: Optional[Path | str] = None) -> Dict[str, A
             "GITOPS_REPO_URL",
             dotenv,
             str(gitops_raw.get("repo_base_url", "https://git.example.invalid/infra/mesh")),
+        ),
+        "repo": _env_or_dotenv("GITOPS_REPO", dotenv, str(gitops_raw.get("repo", ""))),
+        "manifest_path": str(gitops_raw.get("manifest_path", "k8s/istio-mesh.yaml")),
+        "base_branch": str(gitops_raw.get("base_branch", "main")),
+        "api_url": str(gitops_raw.get("api_url", "https://api.github.com")),
+        "token_env": str(gitops_raw.get("token_env", "GITHUB_TOKEN")),
+        "branch_prefix": str(gitops_raw.get("branch_prefix", "chabagan")),
+        "controller_state_url": _env_or_dotenv(
+            "GITOPS_CONTROLLER_STATE_URL", dotenv, str(gitops_raw.get("controller_state_url", ""))
         ),
     }
 
