@@ -294,7 +294,10 @@
   ) {
     runningScenarioId = scenarioId;
     try {
-      const res = await api.runScenario(scenarioId, dataset, ctx);
+      const res =
+        scenarioId === 'live-mesh'
+          ? await api.detectLiveIncident(ctx)
+          : await api.runScenario(scenarioId, dataset, ctx);
       const list = await api.getIncidents();
       incidents = list;
       const targetId = res.incident?.id ?? list[0]?.id;
@@ -310,7 +313,10 @@
       if (al.status === 'fulfilled') alerts = al.value;
       if (ag.status === 'fulfilled') agentStatus = ag.value;
       if (cal.status === 'fulfilled') calibration = cal.value;
-      showSuccess(`Scenario ${scenarioId} executed`, targetId ? `Opened ${targetId}` : undefined);
+      showSuccess(
+        scenarioId === 'live-mesh' ? 'Live mesh analysed' : `Scenario ${scenarioId} executed`,
+        targetId ? `Opened ${targetId}` : undefined
+      );
     } catch (err) {
       showError(err, `Failed to run scenario ${scenarioId}`);
     } finally {
@@ -516,11 +522,33 @@
           ? `${selectedIncident.attribution.object_kind}/${selectedIncident.attribution.object_name}`
           : selectedIncident?.service || 'payments-api';
       const ladder = action || 'roll_back';
+      const attr = selectedIncident?.attribution;
+      // A config roll back goes through Git (revert PR), never a direct cluster change:
+      // the self-heal gate refuses out-of-band edits that the GitOps controller would undo.
+      const gitopsRevert =
+        ladder === 'roll_back' && attr?.field && attr?.previous_value && attr?.object_name && attr?.change_event;
+      const actionBody = gitopsRevert
+        ? {
+            ladder_level: 'roll_back',
+            action: 'open_revert_pr',
+            target,
+            idempotency_key: `revert-${attr!.object_name}-${attr!.change_event}`,
+            parameters: {
+              field: attr!.field,
+              from_value: attr!.current_value ?? '',
+              to_value: attr!.previous_value,
+              commit_sha: attr!.change_event,
+            },
+            compensation_action: 'close_revert_pr',
+          }
+        : { ladder_level: ladder, action: ladder, target };
       await api.createPlan(
         selectedIncidentId,
         {
-          actions: [{ ladder_level: ladder, action: ladder, target }],
-          rationale: `Operator-initiated ${ladder} plan`,
+          actions: [actionBody],
+          rationale: gitopsRevert
+            ? `Operator-initiated GitOps revert of ${attr!.change_event}`
+            : `Operator-initiated ${ladder} plan`,
         },
         ctx
       );

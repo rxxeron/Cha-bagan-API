@@ -58,7 +58,7 @@
 
   const edgeNodes = $derived([
     { id: 'gateway-edge', label: 'gateway-edge', sub: 'Edge SLI', x: 32, y: 88, w: 128, h: 48 },
-    { id: 'payments-api', label: 'payments-api', sub: '6 replicas', x: 220, y: 88, w: 138, h: 48 },
+    { id: 'payments-api', label: 'payments-api', sub: 'TEAM-PAYMENTS', x: 220, y: 88, w: 138, h: 48 },
     { id: 'ledger-service', label: 'ledger-service', sub: targetName.includes('ledger') && targetKind ? targetKind : 'DestinationRule', x: 438, y: 24, w: 150, h: 44 },
     { id: 'kyc-service', label: 'kyc-service', sub: 'TEAM-RISK', x: 438, y: 88, w: 150, h: 44 },
     { id: 'fx-rates-service', label: 'fx-rates-service', sub: 'TEAM-PAYMENTS', x: 438, y: 152, w: 150, h: 44 },

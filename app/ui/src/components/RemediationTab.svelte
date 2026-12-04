@@ -16,6 +16,7 @@
   import type { IncidentDetail, RecoveryAction } from '../lib/types';
   import { formatBST, RECOVERY_LADDER } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
+  import GitOpsPanel from './GitOpsPanel.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -503,6 +504,9 @@
         {/if}
       </section>
     {/if}
+
+    <!-- GitOps PR status and human merge (role + approval code enforced by the server) -->
+    <GitOpsPanel incidentId={incident.id} canMerge={true} />
 
     <!-- Step 5 & 6: Verification & Human-Only Closure -->
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">

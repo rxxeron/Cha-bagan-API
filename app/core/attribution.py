@@ -156,6 +156,13 @@ class ResponseFlagClassifier:
                     delta = (vals[-1] - vals[0]) if cs.series_type == "counter" else max(vals)
                     if delta > 0:
                         envoy_metric_nonzero[cs.name] = max(envoy_metric_nonzero.get(cs.name, 0.0), float(delta))
+                        # Envoy cluster stats name their upstream in the cluster label
+                        # ("outbound|port||<svc>.<ns>..."); weigh it like the Part I metric path does.
+                        cluster = cs.labels.get("cluster", "")
+                        if cluster and "overflow" in cs.name:
+                            m = re.search(r"\|\|([a-z0-9\-]+)", cluster)
+                            if m:
+                                upstream_targets[m.group(1)] += 10
             if cs.name == "istio_requests_total":
                 code = str(cs.labels.get("response_code", "200"))
                 if code.startswith("5") or code == "429":

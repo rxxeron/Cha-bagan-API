@@ -38,6 +38,7 @@ from app.api.schemas import (
     ClosureRequest,
     CreatePlanRequest,
     ExecuteActionRequest,
+    GitOpsMergeRequest,
     IncidentPatchRequest,
     KillSwitchRequest,
     LoginRequest,
@@ -579,7 +580,7 @@ def _telemetry_provenance(container: Any) -> str:
     cfg_mgr = _get_config_manager(container)
     if cfg_mgr is not None and hasattr(cfg_mgr, "get_adapters_config"):
         tel = str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
-        if tel in ("stack", "live"):
+        if tel in ("stack", "live", "mesh"):
             return "measured"
     return "simulated"
 
@@ -1929,6 +1930,93 @@ def create_app(
             "actions": items,
         }
 
+    _merge_failures: Dict[str, List[float]] = {}
+    _MERGE_MAX_FAILURES = int(os.environ.get("MERGE_CODE_MAX_FAILURES", "5"))
+    _MERGE_LOCKOUT_SECONDS = float(os.environ.get("MERGE_CODE_LOCKOUT_SECONDS", "600"))
+
+    @api.post("/incidents/{incident_id}/gitops/merge")
+    def merge_incident_gitops_pr(
+        request: Request, incident_id: str, body: GitOpsMergeRequest
+    ) -> Dict[str, Any]:
+        """Human-only merge of this incident's GitOps PR, gated by a secret approval code.
+
+        The code is compared in constant time against MERGE_APPROVAL_CODE (environment only,
+        never stored, logged or returned). No code configured means merging here is disabled.
+        GitHub's own merge API is used, so branch protection and required checks still apply.
+        """
+        import hmac
+        import time as _time
+
+        actor, role, is_human = resolve_actor(request, body_actor=body.actor)
+        require_permission(role, "approve", human_only=True)
+        if not is_human:
+            raise DomainError(ErrorCode.UNAUTHORIZED, "Only a human operator can merge a GitOps PR.")
+        container = _get_container(request)
+        pipeline = _get_pipeline(container)
+        inc = _get_store(container).get_incident(incident_id)
+        if inc is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        if container.config_manager.get_agent_config().kill_switch:
+            raise DomainError(ErrorCode.APPROVAL_REQUIRED, "Kill switch is active; merging is blocked.")
+
+        now = _time.time()
+        recent = [t for t in _merge_failures.get(incident_id, []) if now - t < _MERGE_LOCKOUT_SECONDS]
+        _merge_failures[incident_id] = recent
+        if len(recent) >= _MERGE_MAX_FAILURES:
+            raise DomainError(
+                ErrorCode.UNAUTHORIZED,
+                "Too many wrong approval codes for this incident; merging is locked for now.",
+                detail=f"Try again after {int(_MERGE_LOCKOUT_SECONDS // 60)} minutes.",
+            )
+
+        expected = os.environ.get("MERGE_APPROVAL_CODE", "")
+        if not expected:
+            raise DomainError(
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "Merging from CHA-BAGAN is disabled: no approval code is configured on the server.",
+                detail="Set MERGE_APPROVAL_CODE in the server's environment, or merge the PR on GitHub.",
+            )
+        if not hmac.compare_digest(body.code.encode("utf-8"), expected.encode("utf-8")):
+            _merge_failures[incident_id].append(now)
+            pipeline.record_operator_event(
+                incident_id,
+                AuditEventType.GITOPS_MERGE_REFUSED,
+                actor,
+                f"GitOps merge refused for {actor}: wrong approval code",
+                details={"role": role, "action_id": body.action_id},
+            )
+            raise DomainError(ErrorCode.UNAUTHORIZED, "Wrong approval code; the PR was not merged.")
+
+        action = next(
+            (a for p in inc.plans for a in p.actions if a.id == body.action_id and a.executed), None
+        )
+        if action is None:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, f"No executed GitOps action '{body.action_id}' on this incident.")
+        adapter = container.remediation
+        if not hasattr(adapter, "merge_pr"):
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "The active remediation adapter does not open real PRs.")
+        result = adapter.merge_pr(action, merged_for=actor, reason=body.reason)
+        _merge_failures.pop(incident_id, None)
+        pipeline.record_operator_event(
+            incident_id,
+            AuditEventType.GITOPS_PR_MERGED if result.get("merged") else AuditEventType.GITOPS_MERGE_REFUSED,
+            actor,
+            (
+                f"GitOps PR #{result.get('pr_number')} merged by {actor} ({role})"
+                if result.get("merged")
+                else f"GitHub refused the merge: {result.get('message')}"
+            ),
+            details={"role": role, "reason": body.reason, **{k: v for k, v in result.items() if k != "message"}},
+        )
+        _emit_sse(request, "gitops_merge", {"incident_id": incident_id, "merged": bool(result.get("merged"))})
+        if not result.get("merged"):
+            raise DomainError(
+                ErrorCode.APPROVAL_REQUIRED,
+                f"GitHub refused the merge: {result.get('message')}",
+                detail="Usually required checks are still running or failed; wait for them and try again.",
+            )
+        return {"incident_id": incident_id, "actor": actor, **result}
+
     @api.post("/incidents/{incident_id}/verification")
     def post_verification(
         request: Request, incident_id: str, body: VerificationRequest
@@ -2047,6 +2135,36 @@ def create_app(
     # -----------------------------------------------------------------------
     # 2. Platform & UI Endpoints
     # -----------------------------------------------------------------------
+
+    @api.post("/incidents/detect-live")
+    def detect_live_incident(
+        request: Request,
+        service: Optional[str] = Query(default=None),
+    ) -> Dict[str, Any]:
+        """Run the full pipeline on the real mesh (telemetry: mesh), not on fixtures."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "run_scenario")
+        container = _get_container(request)
+        cfg_mgr = _get_config_manager(container)
+        active = str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
+        if active != "mesh" and hasattr(container, "swap_adapters"):
+            container.swap_adapters({"telemetry": "mesh"})
+        target = service or _default_service(container)
+        pipeline = _get_pipeline(container)
+        inc = pipeline.detect_and_process(
+            service=target,
+            slo_config=cfg_mgr.get_slo(target),
+            scenario="live-mesh",
+            actor="auto-agent",
+        )
+        _emit_sse(request, "scenario_completed", {"scenario_id": "live-mesh", "incident_id": inc.id})
+        return {
+            "scenario_id": "live-mesh",
+            "dataset": "live",
+            "provenance": "measured",
+            "telemetry_adapter": "mesh",
+            "incident": _serialize_incident(inc, container),
+        }
 
     @api.get("/scenarios")
     def list_scenarios(request: Request) -> Dict[str, Any]:
@@ -2189,7 +2307,7 @@ def create_app(
                 "supported_local_models": supported_models,
             },
             "available": {
-                "telemetry": ["fixture", "stack"],
+                "telemetry": ["fixture", "stack", "mesh"],
                 "reasoning": ["rules", "llm", "fault"],
                 "remediation": ["simulated", "git_pr", "gitops"],
                 "store": ["sqlite", "postgres", "memory"],

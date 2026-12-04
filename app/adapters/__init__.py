@@ -22,6 +22,7 @@ from app.adapters.fixture_telemetry import (
     FixtureTelemetryAdapter,
     list_scenarios,
 )
+from app.adapters.live_mesh import LiveMeshTelemetryAdapter
 from app.adapters.live_telemetry import LiveStackTelemetryAdapter
 from app.adapters.notifications import (
     BST_TZ,
@@ -114,6 +115,17 @@ class RuntimeContainer:
             resilience_config=resilience_cfg,
             fallback_adapter=self.fixture_telemetry,
         )
+        self.mesh_telemetry = LiveMeshTelemetryAdapter(
+            prometheus_url=stack["prometheus_url"],
+            loki_url=stack["loki_url"],
+            tempo_url=stack["tempo_url"],
+            otel_collector_url=stack.get("otel_collector_url", "http://localhost:8889/metrics"),
+            timeout_seconds=float(stack.get("timeout_seconds", 5.0)),
+            max_log_lines=int(stack.get("max_log_lines", 200)),
+            max_traces=int(stack.get("max_traces", 50)),
+            resilience_config=resilience_cfg,
+            gitops_state_url=str((cfg.get("gitops") or {}).get("controller_state_url") or ""),
+        )
 
         llm_cfg = cfg["llm"]
         self._reasoning_adapters: Dict[str, Any] = {
@@ -164,9 +176,12 @@ class RuntimeContainer:
         reas_key = adapters.get("reasoning", "rules").lower()
         rem_key = adapters.get("remediation", "simulated").lower()
 
-        self.telemetry = (
-            self.live_telemetry if tel_key in ("stack", "live") else self.fixture_telemetry
-        )
+        if tel_key == "mesh":
+            self.telemetry = self.mesh_telemetry
+        elif tel_key in ("stack", "live"):
+            self.telemetry = self.live_telemetry
+        else:
+            self.telemetry = self.fixture_telemetry
         self.reasoning = self._reasoning_adapters.get(reas_key, self._reasoning_adapters["rules"])
         self.remediation = self._remediation_adapters.get(
             rem_key, self._remediation_adapters["simulated"]

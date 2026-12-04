@@ -1009,6 +1009,19 @@ class IncidentPipeline(IncidentCommandPort):
             notes=notes,
         )
 
+    def record_operator_event(
+        self,
+        incident_id: str,
+        event_type: AuditEventType,
+        actor: str,
+        summary: str,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Record a human operator action taken outside the lifecycle (e.g. a GitOps PR merge)."""
+        inc = self._lifecycle._get_incident_or_404(incident_id)
+        self._lifecycle.record_audit(inc, event_type, actor, summary, details=details or {})
+        self._store.save_incident(inc)
+
     def evaluate_verification(
         self,
         incident_id: str,

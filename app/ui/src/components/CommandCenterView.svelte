@@ -443,7 +443,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="font-display text-sm font-bold text-white">Mesh Topology</h2>
               <span class="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] text-stone-300">
-                {adapters.telemetry === 'live' ? 'Live telemetry' : 'Fixture scenarios'}
+                {adapters.telemetry === 'mesh' ? 'Live Kolapata mesh' : adapters.telemetry === 'live' ? 'Live telemetry' : 'Fixture scenarios'}
               </span>
               <span class="rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">
                 {healthyServicesCount}/{services.length} healthy

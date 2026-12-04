@@ -378,6 +378,51 @@ class GitHubPullRequestRemediationAdapter:
         except (httpx.HTTPError, RuntimeError) as exc:
             return self._failure(action, f"Compensation failed: {exc}", {"branch": branch})
 
+    # -- PR checks and human merge --------------------------------------------
+    def _checks_for(self, sha: str) -> List[Dict[str, Any]]:
+        checks: List[Dict[str, Any]] = []
+        try:
+            runs = self._call("GET", f"/repos/{self.repo}/commits/{sha}/check-runs")
+            if runs.status_code == 200:
+                for run in runs.json().get("check_runs", []):
+                    state = run.get("conclusion") or run.get("status") or "pending"
+                    checks.append({"name": run.get("name"), "state": "pending" if state in ("queued", "in_progress") else state, "url": run.get("html_url")})
+            combined = self._call("GET", f"/repos/{self.repo}/commits/{sha}/status")
+            if combined.status_code == 200:
+                for st in combined.json().get("statuses", []):
+                    checks.append({"name": st.get("context"), "state": st.get("state"), "url": st.get("target_url")})
+        except (httpx.HTTPError, RuntimeError):
+            pass
+        return checks
+
+    def merge_pr(self, action: RecoveryAction, merged_for: str, reason: str) -> Dict[str, Any]:
+        """Merge this action's PR through GitHub's own merge API, so branch protection still applies."""
+        branch = self._branch_for(action)
+        pr = self._existing_pr(branch)
+        if not pr:
+            return {"merged": False, "message": f"No PR found for branch {branch}"}
+        if pr.get("merged_at"):
+            return {"merged": True, "already": True, "pr_number": pr["number"], "merge_commit_sha": pr.get("merge_commit_sha")}
+        if pr.get("state") != "open":
+            return {"merged": False, "message": f"PR #{pr['number']} is {pr.get('state')}"}
+        resp = self._call(
+            "PUT",
+            f"/repos/{self.repo}/pulls/{pr['number']}/merge",
+            json={
+                "merge_method": "merge",
+                "commit_title": f"Merge PR #{pr['number']} (approved in CHA-BAGAN by {merged_for})",
+                "commit_message": reason or "Human-approved GitOps remediation",
+            },
+        )
+        if resp.status_code == 200:
+            body = resp.json()
+            return {"merged": True, "pr_number": pr["number"], "merge_commit_sha": body.get("sha"), "message": body.get("message")}
+        try:
+            msg = resp.json().get("message", resp.text)
+        except ValueError:
+            msg = resp.text
+        return {"merged": False, "pr_number": pr["number"], "http_status": resp.status_code, "message": msg}
+
     # -- Sync status (merge -> controller sync) -------------------------------
     def sync_status(self, action: RecoveryAction) -> Dict[str, Any]:
         """Report PR merge state and whether the GitOps controller has synced the merge."""
@@ -390,6 +435,13 @@ class GitHubPullRequestRemediationAdapter:
         if not pr:
             return {**status, "pr": None}
         merge_sha = pr.get("merge_commit_sha") if pr.get("merged_at") else None
+        head_sha = (pr.get("head") or {}).get("sha", "")
+        status["title"] = pr.get("title")
+        status["head_sha"] = head_sha
+        status["checks"] = self._checks_for(head_sha) if head_sha else []
+        status["checks_passed"] = bool(status["checks"]) and all(
+            c["state"] in ("success", "neutral", "skipped") for c in status["checks"]
+        )
         status.update(
             {
                 "pr_number": pr["number"],

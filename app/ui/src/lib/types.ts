@@ -87,9 +87,9 @@ export type IncidentStatus =
   | 'NEEDS_REVIEW'
   | 'ESCALATED';
 
-export type TelemetryAdapter = 'fixture' | 'live';
+export type TelemetryAdapter = 'fixture' | 'live' | 'mesh';
 export type ReasoningAdapter = 'rules' | 'llm' | 'fault';
-export type RemediationAdapter = 'simulated' | 'git_pr';
+export type RemediationAdapter = 'simulated' | 'git_pr' | 'gitops';
 
 export interface AdapterConfig {
   telemetry: TelemetryAdapter;

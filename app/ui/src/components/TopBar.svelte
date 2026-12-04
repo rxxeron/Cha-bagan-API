@@ -188,7 +188,7 @@
               <div>
                 <div class="mb-1 text-[10px] font-semibold tracking-wider text-stone-400 uppercase">Telemetry</div>
                 <div class="grid grid-cols-2 gap-1.5">
-                  {#each (['fixture', 'live'] as TelemetryAdapter[]) as opt (opt)}
+                  {#each (['fixture', 'live', 'mesh'] as TelemetryAdapter[]) as opt (opt)}
                     <button
                       type="button"
                       disabled={busy}
@@ -249,7 +249,7 @@
               <div>
                 <div class="mb-1 text-[10px] font-semibold tracking-wider text-stone-400 uppercase">Remediation</div>
                 <div class="grid grid-cols-2 gap-1.5">
-                  {#each (['simulated', 'git_pr'] as RemediationAdapter[]) as opt (opt)}
+                  {#each (['simulated', 'git_pr', 'gitops'] as RemediationAdapter[]) as opt (opt)}
                     <button
                       type="button"
                       disabled={busy}

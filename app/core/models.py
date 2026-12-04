@@ -113,6 +113,8 @@ class AuditEventType(str, Enum):
     AUTONOMY_CHANGED = "autonomy_changed"
     SAGA_COMPENSATED = "saga_compensated"
     REVIEW_REQUESTED = "review_requested"
+    GITOPS_PR_MERGED = "gitops_pr_merged"
+    GITOPS_MERGE_REFUSED = "gitops_merge_refused"
 
 
 class ErrorCode(str, Enum):

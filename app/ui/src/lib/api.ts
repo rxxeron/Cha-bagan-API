@@ -541,6 +541,38 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
 
 // ---------- API Methods ----------
 
+export interface GitopsCheck {
+  name: string;
+  state: string;
+  url?: string;
+}
+
+export interface GitopsActionStatus {
+  plan_id: string;
+  action_id: string;
+  repo: string;
+  branch: string;
+  pr_number?: number;
+  pr_url?: string;
+  title?: string;
+  pr_state?: string;
+  merged?: boolean;
+  merged_at?: string | null;
+  merged_by?: string | null;
+  merge_commit_sha?: string | null;
+  checks?: GitopsCheck[];
+  checks_passed?: boolean;
+  controller?: { name?: string; synced_revision?: string; last_sync_at?: string; self_heal?: boolean; error?: string };
+  sync_confirmed?: boolean;
+  error?: string;
+}
+
+export interface GitopsStatus {
+  incident_id: string;
+  remediation_adapter: string;
+  actions: GitopsActionStatus[];
+}
+
 export const api = {
   async getAuthAccounts(): Promise<AuthAccount[]> {
     const res = await request<unknown>('/auth/accounts');
@@ -642,6 +674,20 @@ export const api = {
     } catch {
       return { connected: false };
     }
+  },
+
+  async getIncidentGitops(id: string): Promise<GitopsStatus> {
+    return request<GitopsStatus>(`/incidents/${encodeURIComponent(id)}/gitops`);
+  },
+
+  async mergeGitopsPr(
+    id: string,
+    body: { action_id: string; code: string; reason?: string }
+  ): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/incidents/${encodeURIComponent(id)}/gitops/merge`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 
   async triggerLiveMeshChaos(fault: 'connection-pool' | 'canary-fail' | 'latency'): Promise<Record<string, unknown>> {
@@ -951,6 +997,18 @@ export const api = {
     };
   },
 
+  async detectLiveIncident(
+    ctx: RequestContext
+  ): Promise<{ incident?: IncidentDetail; raw: Record<string, unknown> }> {
+    const res = await request<Record<string, unknown>>(
+      `/incidents/detect-live`,
+      { method: 'POST', body: JSON.stringify({ actor: ctx.actor }) },
+      ctx
+    );
+    const incRaw = (res.incident ?? null) as Record<string, unknown> | null;
+    return { incident: incRaw ? normalizeIncident(incRaw) : undefined, raw: res };
+  },
+
   async getIncidentTimeSeries(id: string): Promise<IncidentTimeSeries> {
     const res = await request<Record<string, unknown>>(`/incidents/${encodeURIComponent(id)}/timeseries`);
     const gapSet = new Set<number>(
@@ -1159,9 +1217,9 @@ export const api = {
       ? (res.supported_local_models as unknown[]).map(String)
       : ['gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b'];
     return {
-      telemetry: tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
+      telemetry: tel === 'mesh' ? 'mesh' : tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
       reasoning: reas === 'llm' || reas === 'fault' ? reas : 'rules',
-      remediation: rem === 'git_pr' ? 'git_pr' : 'simulated',
+      remediation: rem === 'gitops' ? 'gitops' : rem === 'git_pr' ? 'git_pr' : 'simulated',
       store: nested.store ? String(nested.store) : undefined,
       llm_model: String(res.llm_model ?? nested.llm_model ?? models[0] ?? 'gemma4:e4b'),
       llm_provider: res.llm_provider ? String(res.llm_provider) : 'ollama',
@@ -1183,9 +1241,9 @@ export const api = {
       ? (res.supported_local_models as unknown[]).map(String)
       : ['gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b'];
     return {
-      telemetry: tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
+      telemetry: tel === 'mesh' ? 'mesh' : tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
       reasoning: reas === 'llm' || reas === 'fault' ? reas : 'rules',
-      remediation: rem === 'git_pr' ? 'git_pr' : 'simulated',
+      remediation: rem === 'gitops' ? 'gitops' : rem === 'git_pr' ? 'git_pr' : 'simulated',
       store: nested.store ? String(nested.store) : undefined,
       llm_model: String(res.llm_model ?? nested.llm_model ?? config.llm_model ?? models[0] ?? 'gemma4:e4b'),
       llm_provider: res.llm_provider ? String(res.llm_provider) : 'ollama',

@@ -647,7 +647,7 @@ class ConfigManager:
     ) -> Dict[str, Any]:
         """Swap active adapters (telemetry, reasoning, remediation, reading_mode) at runtime."""
         valid_values = {
-            "telemetry": {"fixture", "stack", "live"},
+            "telemetry": {"fixture", "stack", "live", "mesh"},
             "reasoning": {"rules", "llm", "fault"},
             "remediation": {"simulated", "git_pr", "gitops"},
             "store": {"sqlite", "postgres", "memory"},
