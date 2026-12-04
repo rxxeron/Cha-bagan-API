@@ -2582,9 +2582,13 @@ def create_app(
 
             metrics_port = _get_metrics_port(container)
             if metrics_port is not None and hasattr(metrics_port, "health_check"):
-                t_status = metrics_port.health_check()
-                telemetry_ok = bool(t_status.get("ok", True))
-                telemetry_detail = str(t_status.get("detail", "ok"))
+                try:
+                    t_status = metrics_port.health_check()
+                    telemetry_ok = bool(t_status.get("ok", True))
+                    telemetry_detail = str(t_status.get("detail", "ok"))
+                except Exception as t_exc:
+                    telemetry_ok = False
+                    telemetry_detail = str(t_exc)
         except Exception as exc:
             db_ok = False
             db_detail = str(exc)
@@ -2637,13 +2641,11 @@ def create_app(
 
         @api.get("/{full_path:path}", include_in_schema=False)
         def serve_ui_spa(full_path: str) -> FileResponse:
-            candidate = (UI_DIST_DIR / full_path).resolve()
-            if (
-                candidate.is_file()
-                and str(candidate).startswith(str(UI_DIST_DIR.resolve()))
-            ):
+            ui_root = UI_DIST_DIR.resolve()
+            candidate = (ui_root / full_path).resolve()
+            if candidate.is_file() and candidate.is_relative_to(ui_root):
                 return FileResponse(str(candidate))
-            return FileResponse(str(UI_DIST_DIR / "index.html"))
+            return FileResponse(str(ui_root / "index.html"))
 
     return api
 

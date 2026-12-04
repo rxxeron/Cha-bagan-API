@@ -25,13 +25,22 @@ def _collect_imports(py_file: Path) -> List[Tuple[int, str]]:
     tree = ast.parse(source, filename=str(py_file))
     imports: List[Tuple[int, str]] = []
 
+    rel_parts = py_file.relative_to(REPO_ROOT).with_suffix("").parts
+    pkg_parts = rel_parts[:-1] if rel_parts[-1] != "__init__" else rel_parts[:-1]
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imports.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
-                # Relative import inside app.core is allowed
+                up = node.level - 1
+                if up >= len(pkg_parts):
+                    resolved = node.module or "<relative-escape>"
+                else:
+                    base = pkg_parts[: len(pkg_parts) - up]
+                    resolved = ".".join((*base, node.module)) if node.module else ".".join(base)
+                imports.append((node.lineno, resolved))
                 continue
             if node.module:
                 imports.append((node.lineno, node.module))

@@ -804,18 +804,17 @@ class AgentGuardrails:
             verdicts.append(v)
             return None, verdicts
 
-        if known_evidence_ids:
-            invented = [eid for eid in cited if str(eid) not in known_evidence_ids]
-            if invented:
-                v = GuardrailVerdict(
-                    allowed=False,
-                    layer="output",
-                    reason=f"Reasoning output cited invented/non-existent evidence ID(s): {invented}",
-                    error_code=ErrorCode.VALIDATION_ERROR,
-                    flagged_items=tuple(str(x) for x in invented),
-                )
-                verdicts.append(v)
-                return None, verdicts
+        invented = [eid for eid in cited if str(eid) not in known_evidence_ids]
+        if invented:
+            v = GuardrailVerdict(
+                allowed=False,
+                layer="output",
+                reason=f"Reasoning output cited invented/non-existent evidence ID(s): {invented}",
+                error_code=ErrorCode.VALIDATION_ERROR,
+                flagged_items=tuple(str(x) for x in invented),
+            )
+            verdicts.append(v)
+            return None, verdicts
 
         # 3. TOOL GUARDRAIL: Allowlist check
         action_name = str(parsed.get("action", "")).strip()

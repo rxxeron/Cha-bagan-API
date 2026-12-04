@@ -90,9 +90,15 @@ class DomainEventBus:
 
     def publish(self, event: AuditEvent) -> None:
         for handler in self._subscribers.get(event.event_type.value, ()):
-            handler(event)
+            try:
+                handler(event)
+            except Exception:
+                continue
         for handler in self._subscribers.get("*", ()):
-            handler(event)
+            try:
+                handler(event)
+            except Exception:
+                continue
 
 
 # ---------------------------------------------------------------------------

@@ -662,6 +662,12 @@ class IncidentLifecycleManager:
                 f"Plan '{plan_id or 'active'}' not found on incident '{incident_id}'",
                 detail="Create a plan before recording approval.",
             )
+        if plan.status == "EXECUTED":
+            raise DomainError(
+                ErrorCode.INVALID_STATE_TRANSITION,
+                f"Cannot modify approval on already EXECUTED plan '{plan.id}'",
+                detail="Create a new plan instead of re-approving an executed plan.",
+            )
 
         now_iso = self._clock.now_iso()
 

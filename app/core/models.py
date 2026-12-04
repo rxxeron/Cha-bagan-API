@@ -734,4 +734,5 @@ class Incident:
 
     @property
     def has_passed_verification(self) -> bool:
-        return any(v.verified and v.cause_removed and v.symptom_resolved for v in self.verifications)
+        latest = self.latest_verification
+        return bool(latest and latest.verified and latest.cause_removed and latest.symptom_resolved)

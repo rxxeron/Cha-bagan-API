@@ -240,13 +240,18 @@ class ResponseFlagClassifier:
         # 8. Check single pod crash with tiny error rate (Scenario E)
         if crashed_pods and (not slo_eval or not slo_eval.paging):
             top_pod = crashed_pods.most_common(1)[0][0]
+            rate_note = (
+                f"with negligible aggregate error rate ({slo_eval.user_visible_error_rate:.4%})"
+                if slo_eval is not None
+                else "without an aggregate SLO evaluation"
+            )
             return SignalClassification(
                 mechanism="single_pod_crash",
                 primary_flag="UC",
                 reporter_pattern="single_replica",
                 discriminator=(
-                    f"Single replica {top_pod} crashed/restarted with negligible aggregate "
-                    f"error rate ({slo_eval.user_visible_error_rate:.4%} if available); healthy replicas unaffected"
+                    f"Single replica {top_pod} crashed/restarted {rate_note}; "
+                    "healthy replicas unaffected"
                 ),
                 target_pod=top_pod,
                 target_service=upstream_targets.most_common(1)[0][0] if upstream_targets else None,
@@ -797,7 +802,7 @@ def validate_evidence_links(
         return False, errors
 
     for ev in attribution.evidence:
-        if known_evidence_ids and ev.id not in known_evidence_ids:
+        if ev.id not in known_evidence_ids:
             errors.append(f"Invented/unknown evidence ID: {ev.id}")
 
     kinds = {ev.kind for ev in attribution.evidence}

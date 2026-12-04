@@ -578,6 +578,21 @@ class ConfigManager:
                 min_requests_for_page=int(
                     updates.get("min_requests_for_page", current.min_requests_for_page)
                 ),
+                canary_dominance_ratio=float(
+                    updates.get("canary_dominance_ratio", current.canary_dominance_ratio)
+                ),
+                headline_window_minutes=int(
+                    updates.get("headline_window_minutes", current.headline_window_minutes)
+                ),
+                latency_window_minutes=int(
+                    updates.get("latency_window_minutes", current.latency_window_minutes)
+                ),
+                merchant_window_minutes=int(
+                    updates.get("merchant_window_minutes", current.merchant_window_minutes)
+                ),
+                default_requests_per_second=float(
+                    updates.get("default_requests_per_second", current.default_requests_per_second)
+                ),
                 safety=safety,
                 timezone_store=str(updates.get("timezone_store", current.timezone_store)),
                 timezone_display=str(updates.get("timezone_display", current.timezone_display)),
