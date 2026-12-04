@@ -1,0 +1,138 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "chabagan-mesh-ops",
+    "title": "CHA-BAGAN OPS AI — Live Kolapata Pay Service Mesh (Prom · Loki · Tempo)",
+    "tags": ["chabagan", "kolapata-pay", "service-mesh", "otel", "slo"],
+    "timezone": "browser",
+    "schemaVersion": 39,
+    "version": 2,
+    "refresh": "5s",
+    "time": { "from": "now-15m", "to": "now" },
+    "panels": [
+      {
+        "id": 1,
+        "type": "stat",
+        "title": "Kolapata Pay Live Edge SLI (%)",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+        "targets": [
+          { "expr": "kolapata_edge_sli_pct", "refId": "A", "legendFormat": "Edge SLI %" }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2,
+            "color": { "mode": "thresholds" },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "red", "value": null },
+                { "color": "yellow", "value": 95 },
+                { "color": "green", "value": 99.5 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "type": "stat",
+        "title": "Live Edge RPS (payments-api)",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+        "targets": [
+          { "expr": "sum(rate(kolapata_http_requests_total{service=\"payments-api\"}[1m]))", "refId": "A" }
+        ],
+        "fieldConfig": { "defaults": { "unit": "reqps", "decimals": 1 } }
+      },
+      {
+        "id": 3,
+        "type": "stat",
+        "title": "Envoy 503 UO Overflows (Total)",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+        "targets": [
+          { "expr": "sum(kolapata_envoy_cx_overflow_total) or vector(0)", "refId": "A" }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "color": { "mode": "thresholds" },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "green", "value": null },
+                { "color": "red", "value": 1 }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 4,
+        "type": "stat",
+        "title": "OTel Collector Status",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+        "targets": [
+          { "expr": "up{job=\"otel-collector\"}", "refId": "A" }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "mappings": [
+              { "type": "value", "options": { "1": { "text": "ONLINE", "color": "green" }, "0": { "text": "OFFLINE", "color": "red" } } }
+            ]
+          }
+        }
+      },
+      {
+        "id": 5,
+        "type": "timeseries",
+        "title": "Live Request Rate by Service (All 8 Kolapata Pay Services)",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+        "targets": [
+          { "expr": "sum by (service) (rate(kolapata_http_requests_total[1m]))", "refId": "A", "legendFormat": "{{service}}" }
+        ]
+      },
+      {
+        "id": 6,
+        "type": "timeseries",
+        "title": "Live 5xx Errors & Latency (ms) by Service",
+        "datasource": { "type": "prometheus", "uid": "prom" },
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+        "targets": [
+          { "expr": "sum by (service) (rate(kolapata_http_errors_total[1m]))", "refId": "A", "legendFormat": "err/s {{service}}" },
+          { "expr": "kolapata_service_latency_ms", "refId": "B", "legendFormat": "latency_ms {{service}}" }
+        ]
+      },
+      {
+        "id": 7,
+        "type": "logs",
+        "title": "Live Envoy & Kolapata Pay Mesh Logs (Loki)",
+        "datasource": { "type": "loki", "uid": "loki" },
+        "gridPos": { "h": 10, "w": 14, "x": 0, "y": 12 },
+        "options": {
+          "showTime": true,
+          "showLabels": true,
+          "wrapLogMessage": true,
+          "sortOrder": "Descending"
+        },
+        "targets": [
+          { "expr": "{service_name=~\".+\"}", "refId": "A" }
+        ]
+      },
+      {
+        "id": 8,
+        "type": "table",
+        "title": "Live Distributed Payment Traces (Tempo)",
+        "datasource": { "type": "tempo", "uid": "tempo" },
+        "gridPos": { "h": 10, "w": 10, "x": 14, "y": 12 },
+        "targets": [
+          { "queryType": "traceqlSearch", "limit": 20, "refId": "A" }
+        ]
+      }
+    ]
+  },
+  "overwrite": true
+}
