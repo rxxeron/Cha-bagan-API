@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 960" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+  </defs>
+  <rect width="1500" height="960" fill="#f8fafc"/>
+
+  <text x="750" y="42" text-anchor="middle" font-size="28" font-weight="700" fill="#0f172a">Kolapata Pay  ×  CHA-BAGAN OPS AI — Live End-to-End Flow</text>
+  <text x="750" y="70" text-anchor="middle" font-size="15" fill="#475569">A real (simulated) FinTech platform is watched by an AI agent; the agent opens incidents, humans make the final call</text>
+
+  <!-- ================= ZONE 1: KOLAPATA PAY ================= -->
+  <rect x="30" y="95" width="430" height="520" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="245" y="125" text-anchor="middle" font-size="19" font-weight="700" fill="#1e3a8a">① Kolapata Pay (built by us, Python)</text>
+  <text x="245" y="146" text-anchor="middle" font-size="12" fill="#1e40af">Simulates real FinTech traffic, failures &amp; data</text>
+
+  <rect x="55" y="165" width="380" height="50" rx="10" fill="#fff" stroke="#3b82f6"/>
+  <text x="245" y="187" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">🚪 Ingress / Egress Gateway</text>
+  <text x="245" y="205" text-anchor="middle" font-size="11" fill="#475569">all customer &amp; merchant traffic in / out</text>
+  <line x1="245" y1="215" x2="245" y2="232" stroke="#2563eb" stroke-width="2" marker-end="url(#b)"/>
+
+  <rect x="55" y="234" width="380" height="50" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="245" y="256" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">💳 Payment API</text>
+  <text x="245" y="274" text-anchor="middle" font-size="11" fill="#475569">/v1/payments · /v1/payments/payout</text>
+  <line x1="150" y1="284" x2="120" y2="304" stroke="#2563eb" stroke-width="1.5" marker-end="url(#b)"/>
+  <line x1="245" y1="284" x2="245" y2="304" stroke="#2563eb" stroke-width="1.5" marker-end="url(#b)"/>
+  <line x1="340" y1="284" x2="370" y2="304" stroke="#2563eb" stroke-width="1.5" marker-end="url(#b)"/>
+
+  <g font-size="12" text-anchor="middle">
+    <rect x="55" y="306" width="120" height="46" rx="8" fill="#fff" stroke="#3b82f6"/><text x="115" y="327" font-weight="700" fill="#1e3a8a">Ledger</text><text x="115" y="343" font-size="10" fill="#475569">ledger-service</text>
+    <rect x="185" y="306" width="120" height="46" rx="8" fill="#fff" stroke="#3b82f6"/><text x="245" y="327" font-weight="700" fill="#1e3a8a">Fraud / Risk</text><text x="245" y="343" font-size="10" fill="#475569">checks</text>
+    <rect x="315" y="306" width="120" height="46" rx="8" fill="#fff" stroke="#3b82f6"/><text x="375" y="327" font-weight="700" fill="#1e3a8a">Other services</text><text x="375" y="343" font-size="10" fill="#475569">merchant · notify…</text>
+  </g>
+
+  <rect x="55" y="368" width="380" height="54" rx="10" fill="#e0e7ff" stroke="#6366f1"/>
+  <text x="245" y="390" text-anchor="middle" font-size="13" font-weight="700" fill="#3730a3">🕸 Service Mesh config (Istio YAML)</text>
+  <text x="245" y="408" text-anchor="middle" font-size="11" fill="#4338ca">DestinationRule · timeouts · retries · maxConnections</text>
+
+  <rect x="55" y="436" width="380" height="54" rx="10" fill="#e0e7ff" stroke="#6366f1"/>
+  <text x="245" y="458" text-anchor="middle" font-size="13" font-weight="700" fill="#3730a3">🔁 GitOps controller  (:9108)</text>
+  <text x="245" y="476" text-anchor="middle" font-size="11" fill="#4338ca">syncs mesh from GitHub · records who changed what</text>
+
+  <rect x="55" y="504" width="380" height="94" rx="10" fill="#fff" stroke="#94a3b8" stroke-dasharray="5 3"/>
+  <text x="245" y="526" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">📡 What it emits</text>
+  <text x="245" y="546" text-anchor="middle" font-size="11" fill="#475569">Metrics (requests · 5xx · latency buckets)</text>
+  <text x="245" y="563" text-anchor="middle" font-size="11" fill="#475569">Logs · Traces (OpenTelemetry)</text>
+  <text x="245" y="580" text-anchor="middle" font-size="11" fill="#475569">Change events (commit · author · time)</text>
+
+  <!-- ================= ZONE 2: WORKER + AGENT ================= -->
+  <rect x="520" y="95" width="470" height="520" rx="16" fill="#fff7ed" stroke="#ea580c" stroke-width="2.5"/>
+  <text x="755" y="125" text-anchor="middle" font-size="19" font-weight="700" fill="#9a3412">② CHA-BAGAN OPS AI</text>
+  <text x="755" y="146" text-anchor="middle" font-size="12" fill="#9a3412">The watcher + the agent</text>
+
+  <!-- flow arrow from zone1 -->
+  <path d="M435,550 C480,550 480,210 540,210" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="478" y="380" text-anchor="middle" font-size="11" fill="#334155" transform="rotate(-90 478 380)">telemetry + changes</text>
+
+  <rect x="545" y="165" width="420" height="80" rx="12" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+  <text x="755" y="192" text-anchor="middle" font-size="16" font-weight="700" fill="#78350f">⏱ Live Watch Worker — every 30 s</text>
+  <text x="755" y="213" text-anchor="middle" font-size="12" fill="#92400e">pulls live metrics from the mesh · checks SLO burn rate</text>
+  <text x="755" y="231" text-anchor="middle" font-size="12" fill="#92400e">healthy? → sleep 30 s and repeat  ↻</text>
+  <line x1="755" y1="245" x2="755" y2="266" stroke="#dc2626" stroke-width="2" marker-end="url(#r)"/>
+  <text x="768" y="261" font-size="11" font-weight="700" fill="#dc2626">SLO burning!</text>
+
+  <rect x="545" y="268" width="420" height="200" rx="12" fill="#fff" stroke="#ea580c" stroke-width="2"/>
+  <text x="755" y="292" text-anchor="middle" font-size="16" font-weight="700" fill="#9a3412">🤖 AI Agent — 8-stage pipeline</text>
+  <g font-size="12" fill="#7c2d12">
+    <text x="565" y="318">1 Collect → 2 Observe  — is the SLO really burning?</text>
+    <text x="565" y="340">3 Correlate — join logs &amp; traces by trace-id</text>
+    <text x="565" y="362">4 Attribute — WHICH config change caused it?</text>
+    <text x="565" y="384">5 Decide — severity + safe recovery plan</text>
+    <text x="565" y="406">6 Remediate — only if safety gates allow</text>
+    <text x="565" y="428">7 Verify → 8 Learn — recovered? write PIR</text>
+  </g>
+  <text x="755" y="455" text-anchor="middle" font-size="11" fill="#64748b">LLM (local Ollama) proposes · code verifies every claim</text>
+  <line x1="755" y1="468" x2="755" y2="488" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="545" y="490" width="420" height="110" rx="12" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+  <text x="755" y="514" text-anchor="middle" font-size="15" font-weight="700" fill="#991b1b">🛡 Safety Gates (in code)</text>
+  <text x="755" y="536" text-anchor="middle" font-size="11" fill="#7f1d1d">Human Recency · Emergency · Self-Heal · Sync Window</text>
+  <text x="755" y="552" text-anchor="middle" font-size="11" fill="#7f1d1d">Idempotency · Blast Radius · Autonomy · Approval</text>
+  <text x="755" y="580" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">→ 🎫 Incident created &amp; pushed to the UI</text>
+
+  <!-- ================= ZONE 3: HUMAN ================= -->
+  <rect x="1050" y="95" width="420" height="520" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="1260" y="125" text-anchor="middle" font-size="19" font-weight="700" fill="#14532d">③ Human (SRE / On-call)</text>
+  <text x="1260" y="146" text-anchor="middle" font-size="12" fill="#166534">The owner makes the big decisions</text>
+  <path d="M965,560 C1010,560 1010,190 1070,190" fill="none" stroke="#475569" stroke-width="2.5" marker-end="url(#a)"/>
+  <text x="1008" y="380" text-anchor="middle" font-size="11" fill="#334155" transform="rotate(-90 1008 380)">incident + evidence (live UI)</text>
+
+  <g font-size="13">
+    <rect x="1075" y="165" width="370" height="60" rx="10" fill="#fff" stroke="#16a34a"/>
+    <text x="1095" y="190" font-weight="700" fill="#14532d">🖥 Incident Command Center</text>
+    <text x="1095" y="210" font-size="11" fill="#475569">sees SLO graph, culprit change, agent trajectory</text>
+
+    <rect x="1075" y="240" width="370" height="50" rx="10" fill="#fff" stroke="#16a34a"/>
+    <text x="1095" y="270" font-weight="700" fill="#14532d">✔ Confirm / decline attribution</text>
+
+    <rect x="1075" y="305" width="370" height="50" rx="10" fill="#fff" stroke="#16a34a"/>
+    <text x="1095" y="335" font-weight="700" fill="#14532d">✔ Review · edit · approve the plan</text>
+
+    <rect x="1075" y="370" width="370" height="60" rx="10" fill="#fff" stroke="#16a34a"/>
+    <text x="1095" y="395" font-weight="700" fill="#14532d">🔀 Merge GitOps PR on GitHub</text>
+    <text x="1095" y="415" font-size="11" fill="#475569">fix goes through normal code review</text>
+
+    <rect x="1075" y="445" width="370" height="50" rx="10" fill="#fff" stroke="#16a34a"/>
+    <text x="1095" y="475" font-weight="700" fill="#14532d">✔ Verify recovery &amp; close incident</text>
+
+    <rect x="1075" y="510" width="370" height="85" rx="10" fill="#dcfce7" stroke="#16a34a"/>
+    <text x="1095" y="535" font-weight="700" fill="#14532d">⛔ Kill switch · 🎚 Autonomy level</text>
+    <text x="1095" y="556" font-size="11" fill="#166534">human can stop the agent at any time</text>
+    <text x="1095" y="574" font-size="11" fill="#166534">📜 every step saved in a replayable audit log</text>
+  </g>
+  <g stroke="#16a34a" stroke-width="1.5" marker-end="url(#g)">
+    <line x1="1260" y1="225" x2="1260" y2="238"/><line x1="1260" y1="290" x2="1260" y2="303"/><line x1="1260" y1="355" x2="1260" y2="368"/><line x1="1260" y1="430" x2="1260" y2="443"/>
+  </g>
+  <!-- loop back: merged PR fixes Kolapata -->
+  <path d="M1075,400 C900,690 400,700 245,600" fill="none" stroke="#16a34a" stroke-width="2.5" stroke-dasharray="7 4" marker-end="url(#g)"/>
+  <text x="700" y="668" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">merged fix → GitOps controller syncs → Kolapata Pay recovers → worker sees green ✔</text>
+
+  <!-- ================= SCENARIOS ================= -->
+  <text x="750" y="718" text-anchor="middle" font-size="20" font-weight="700" fill="#0f172a">What we demo: two scenarios where the agent MUST hand over to a human</text>
+
+  <!-- A -->
+  <rect x="30" y="735" width="710" height="205" rx="16" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <circle cx="72" cy="775" r="24" fill="#d97706"/><text x="72" y="783" text-anchor="middle" font-size="22" font-weight="800" fill="#fff">A</text>
+  <text x="110" y="770" font-size="17" font-weight="700" fill="#78350f">Plan approval required (by autonomy level)</text>
+  <text x="110" y="792" font-size="12" fill="#92400e">SEV-1 · ledger-service DestinationRule · maxConnections 200 → 20 (commit a41f9c2)</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="50" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#d97706"/><text x="110" y="836" font-weight="700" fill="#78350f">Payments 5xx</text><text x="110" y="853" fill="#92400e">SLO burning</text>
+    <rect x="190" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#d97706"/><text x="250" y="836" font-weight="700" fill="#78350f">Agent finds</text><text x="250" y="853" fill="#92400e">bad commit</text>
+    <rect x="330" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#d97706"/><text x="390" y="836" font-weight="700" fill="#78350f">Proposes plan</text><text x="390" y="853" fill="#92400e">revert to 200</text>
+    <rect x="470" y="812" width="120" height="56" rx="8" fill="#fee2e2" stroke="#dc2626"/><text x="530" y="836" font-weight="700" fill="#991b1b">Approval Gate</text><text x="530" y="853" fill="#991b1b">⏸ waits</text>
+    <rect x="610" y="812" width="115" height="56" rx="8" fill="#dcfce7" stroke="#16a34a"/><text x="667" y="836" font-weight="700" fill="#14532d">Human ✔</text><text x="667" y="853" fill="#166534">→ PR → fix</text>
+  </g>
+  <g stroke="#d97706" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="170" y1="840" x2="188" y2="840"/><line x1="310" y1="840" x2="328" y2="840"/><line x1="450" y1="840" x2="468" y2="840"/><line x1="590" y1="840" x2="608" y2="840"/>
+  </g>
+  <text x="385" y="902" text-anchor="middle" font-size="13" fill="#78350f">Agent knows the fix, but its autonomy level doesn't allow SEV-1 actions on its own.</text>
+  <text x="385" y="922" text-anchor="middle" font-size="13" font-weight="700" fill="#78350f">It prepares everything and waits for a human to approve.</text>
+
+  <!-- F -->
+  <rect x="760" y="735" width="710" height="205" rx="16" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <circle cx="802" cy="775" r="24" fill="#dc2626"/><text x="802" y="783" text-anchor="middle" font-size="22" font-weight="800" fill="#fff">F</text>
+  <text x="840" y="770" font-size="17" font-weight="700" fill="#991b1b">Recent human change: agent stands down</text>
+  <text x="840" y="792" font-size="12" fill="#b91c1c">A human pushed an "EMERGENCY-" change 22 min ago (&lt; 30 min window)</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="780" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#dc2626"/><text x="840" y="836" font-weight="700" fill="#991b1b">SLO burning</text><text x="840" y="853" fill="#b91c1c">detected</text>
+    <rect x="920" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#dc2626"/><text x="980" y="836" font-weight="700" fill="#991b1b">Change found</text><text x="980" y="853" fill="#b91c1c">author = human</text>
+    <rect x="1060" y="812" width="130" height="56" rx="8" fill="#fee2e2" stroke="#dc2626"/><text x="1125" y="836" font-weight="700" fill="#991b1b">Human Recency</text><text x="1125" y="853" fill="#991b1b">+ Emergency ⛔</text>
+    <rect x="1210" y="812" width="120" height="56" rx="8" fill="#fff" stroke="#dc2626"/><text x="1270" y="836" font-weight="700" fill="#991b1b">Agent refuses</text><text x="1270" y="853" fill="#b91c1c">no auto-action</text>
+    <rect x="1350" y="812" width="105" height="56" rx="8" fill="#dcfce7" stroke="#16a34a"/><text x="1402" y="836" font-weight="700" fill="#14532d">Human</text><text x="1402" y="853" fill="#166534">takes over</text>
+  </g>
+  <g stroke="#dc2626" stroke-width="1.5" marker-end="url(#r)">
+    <line x1="900" y1="840" x2="918" y2="840"/><line x1="1040" y1="840" x2="1058" y2="840"/><line x1="1190" y1="840" x2="1208" y2="840"/><line x1="1330" y1="840" x2="1348" y2="840"/>
+  </g>
+  <text x="1115" y="902" text-anchor="middle" font-size="13" fill="#991b1b">A person is actively fixing this. If the agent acts too, they fight each other.</text>
+  <text x="1115" y="922" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">The agent explains why it stopped and gives control to the human.</text>
+</svg>

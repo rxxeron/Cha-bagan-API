@@ -466,6 +466,7 @@ class IncidentLifecycleManager:
         changes: Sequence[ChangeRecord] = (),
         controllers: Sequence[ControllerInfo] = (),
         sync_windows: Sequence[SyncWindow] = (),
+        reference_now_iso: Optional[str] = None,
     ) -> RecoveryPlan:
         if not actor or not actions:
             raise DomainError(
@@ -546,7 +547,7 @@ class IncidentLifecycleManager:
                 incident=inc,
                 action=built_actions[0],
                 actor=actor,
-                now_iso=self._clock.now_iso(),
+                now_iso=reference_now_iso or self._clock.now_iso(),
                 safety_config=self._safety_config,
                 agent_config=self._agent_config,
                 changes=changes,
@@ -797,6 +798,7 @@ class IncidentLifecycleManager:
         controllers: Sequence[ControllerInfo] = (),
         sync_windows: Sequence[SyncWindow] = (),
         extra_context: Optional[Dict[str, Any]] = None,
+        reference_now_iso: Optional[str] = None,
     ) -> RemediationResult:
         # STEP 1: Field presence & type
         if not actor or not actor.strip():
@@ -878,7 +880,7 @@ class IncidentLifecycleManager:
             incident=inc,
             action=action,
             actor=actor,
-            now_iso=self._clock.now_iso(),
+            now_iso=reference_now_iso or self._clock.now_iso(),
             safety_config=self._safety_config,
             agent_config=self._agent_config,
             changes=changes,

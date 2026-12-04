@@ -28,6 +28,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from app.api.schemas import (
     AdapterConfigUpdateRequest,
@@ -559,6 +560,52 @@ def _get_notifications(container: Any) -> Any:
         if val is not None:
             return val
     return None
+
+
+# ---------------------------------------------------------------------------
+# Audit ledger helpers: every request, denial and setting change is written to the DB
+# ---------------------------------------------------------------------------
+
+_AUDIT_SKIP_PREFIXES = ("/assets", "/ui", "/favicon", "/metrics", "/healthz", "/readyz", "/events")
+_AUDIT_ALWAYS_READ = ("/audit-log/export", "/pir")
+_AUDIT_MAX_BODY = 16_384
+
+
+def _audit_reads_enabled() -> bool:
+    return os.environ.get("AUDIT_LOG_READS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _outcome_for_status(status: int) -> str:
+    if status in (401, 403):
+        return "denied"
+    if status >= 500:
+        return "error"
+    if status >= 400:
+        return "rejected"
+    return "success"
+
+
+def _request_identity(request: Request) -> Tuple[str, str]:
+    try:
+        actor, role, _ = resolve_actor(request)
+        return actor, role
+    except Exception:  # invalid/expired token
+        return "invalid-token", ANONYMOUS_ROLE
+
+
+def ledger_record(request: Optional[Request], **fields: Any) -> None:
+    """Best-effort semantic ledger entry tied to the current request (auth, settings, agent control)."""
+    try:
+        if request is None:
+            return
+        store = _get_store(_get_container(request))
+        if not hasattr(store, "append_ledger"):
+            return
+        fields.setdefault("request_id", getattr(request.state, "request_id", ""))
+        fields.setdefault("client_ip", request.client.host if request.client else "")
+        store.append_ledger(**fields)
+    except Exception:  # noqa: BLE001
+        logger.exception("audit ledger write failed")
 
 
 def _now_iso(container: Any) -> str:
@@ -1437,21 +1484,115 @@ def create_app(
         allow_headers=["*"],
     )
 
+    def _sync_shared_runtime_state(container: Any) -> None:
+        """Pull shared SLO, adapter, and kill-switch overrides written by peer HA API instances."""
+        store = _get_store(container)
+        cfg_mgr = _get_config_manager(container)
+        if store is None or cfg_mgr is None or not hasattr(store, "get_runtime_state"):
+            return
+        seen: Dict[str, str] = getattr(container, "_shared_state_ts", None) or {}
+        container._shared_state_ts = seen
+
+        try:
+            slo_entry = store.get_runtime_state("slo_overrides")
+            if slo_entry is not None:
+                slo_data, ts = slo_entry
+                if ts and seen.get("slo_overrides") != ts:
+                    for svc_name, svc_updates in slo_data.items():
+                        if isinstance(svc_updates, dict):
+                            cfg_mgr.update_slo(service=svc_name, updates=svc_updates, persist=False)
+                    seen["slo_overrides"] = ts
+
+            adp_entry = store.get_runtime_state("adapter_overrides")
+            if adp_entry is not None:
+                adp_data, ts = adp_entry
+                if ts and seen.get("adapter_overrides") != ts:
+                    if hasattr(container, "swap_adapters"):
+                        container.swap_adapters(adp_data)
+                    else:
+                        cfg_mgr.update_adapters(adp_data, persist=False)
+                    seen["adapter_overrides"] = ts
+
+            ks_entry = store.get_runtime_state("kill_switch")
+            if ks_entry is not None:
+                ks_data, ts = ks_entry
+                if ts and seen.get("kill_switch") != ts:
+                    if "active" in ks_data:
+                        cfg_mgr.update_autonomy(kill_switch=bool(ks_data["active"]))
+                    seen["kill_switch"] = ts
+        except Exception:  # noqa: BLE001
+            pass
+
     # HTTP metrics + OTel tracing middleware
     @api.middleware("http")
     async def observability_middleware(request: Request, call_next: Any) -> Any:
         start = time.perf_counter()
-        span_name = f"{request.method} {request.url.path}"
+        request_id = request.headers.get("X-Request-ID") or f"REQ-{uuid.uuid4().hex[:16]}"
+        request.state.request_id = request_id
+        path = request.url.path
+        if not path.startswith(("/assets/", "/healthz", "/metrics")) and path != "/":
+            _sync_shared_runtime_state(getattr(request.app.state, "container", None))
+        method = request.method.upper()
+        mutating = method in ("POST", "PUT", "PATCH", "DELETE")
+        body_obj: Any = None
+        if mutating and path not in ("/",):
+            raw = await request.body()
+            if raw:
+                try:
+                    body_obj = json.loads(raw[:_AUDIT_MAX_BODY])
+                except ValueError:
+                    body_obj = {"non_json_bytes": len(raw)}
+        span_name = f"{request.method} {path}"
         with tracer.start_as_current_span(span_name) as span:
             span.set_attribute("http.method", request.method)
-            span.set_attribute("http.target", request.url.path)
+            span.set_attribute("http.target", path)
             response = await call_next(request)
             elapsed = time.perf_counter() - start
             span.set_attribute("http.status_code", response.status_code)
             api.state.api_metrics.record_request(
-                request.method, request.url.path, response.status_code, elapsed
+                request.method, path, response.status_code, elapsed
             )
-            return response
+        response.headers["X-Request-ID"] = request_id
+
+        status = response.status_code
+        skip = method == "OPTIONS" or path.startswith(_AUDIT_SKIP_PREFIXES) or (
+            method == "GET" and "." in path.rsplit("/", 1)[-1]
+        )
+        always_read = method == "GET" and any(m in path for m in _AUDIT_ALWAYS_READ)
+        log_it = not skip and (mutating or status in (401, 403) or always_read or _audit_reads_enabled())
+        if log_it and method == "GET" and path == "/" :
+            log_it = False
+        if log_it:
+            actor, role = _request_identity(request)
+            details: Dict[str, Any] = {}
+            if request.url.query:
+                details["query"] = dict(request.query_params)
+            if body_obj is not None:
+                details["body"] = body_obj
+            fields = {
+                "category": "http",
+                "action": f"{method} {request.scope.get('route').path if request.scope.get('route') else path}",
+                "actor": actor,
+                "role": role,
+                "outcome": _outcome_for_status(status),
+                "request_id": request_id,
+                "method": method,
+                "path": path,
+                "status_code": status,
+                "duration_ms": int(elapsed * 1000),
+                "client_ip": request.client.host if request.client else "",
+                "user_agent": request.headers.get("user-agent", ""),
+                "incident_id": str((request.path_params or {}).get("incident_id", "")),
+                "summary": f"{actor} ({role}) {method} {path} -> {status}",
+                "details": details,
+            }
+            try:
+                store = _get_store(_get_container(request))
+                if hasattr(store, "append_ledger"):
+                    await run_in_threadpool(lambda: store.append_ledger(**fields))
+            except Exception:  # noqa: BLE001
+                logger.exception("audit ledger write failed for %s %s", method, path)
+        return response
 
     # -----------------------------------------------------------------------
     # Exception Handlers (exact examples/api/error-body.json shape)
@@ -1518,6 +1659,11 @@ def create_app(
         account = _ACCOUNTS_BY_USERNAME.get(username)
         expected_pw = _auth_demo_password()
         if account is None or not hmac.compare_digest(body.password, expected_pw):
+            ledger_record(
+                request, category="auth", action="login_failed", actor=username or "unknown",
+                outcome="denied", summary=f"Failed sign-in attempt for '{username}'.",
+                details={"username": username, "known_account": account is not None},
+            )
             raise HTTPException(
                 status_code=401,
                 detail="Invalid username or password. Select one of the 4 seeded operator accounts.",
@@ -1526,29 +1672,12 @@ def create_app(
         token, expires_at, claims = _sign_bearer_token(account)
         user_profile = _build_user_profile(account)
 
-        # Record login in audit store when available
-        try:
-            container = _get_container(request)
-            store = _get_store(container)
-            store.append_audit_event(
-                AuditEvent(
-                    id=f"EVT-{uuid.uuid4().hex[:10]}",
-                    entity_id="platform-auth",
-                    incident_id="platform-auth",
-                    event_type=AuditEventType.AUTONOMY_CHANGED,
-                    timestamp=_now_iso(container),
-                    actor=account["actor_id"],
-                    summary=f"Operator '{account['actor_id']}' ({account['role']}) signed in.",
-                    details={
-                        "action": "auth_login",
-                        "username": account["username"],
-                        "role": account["role"],
-                        "jti": claims["jti"],
-                    },
-                )
-            )
-        except Exception:
-            pass
+        ledger_record(
+            request, category="auth", action="login_succeeded", actor=account["actor_id"],
+            role=account["role"], outcome="success",
+            summary=f"Operator '{account['actor_id']}' ({account['role']}) signed in.",
+            details={"username": account["username"], "jti": claims["jti"], "expires_at": expires_at},
+        )
 
         return {
             "access_token": token,
@@ -1587,6 +1716,11 @@ def create_app(
                 jti = claims.get("jti")
                 if jti:
                     request.app.state.revoked_tokens.add(str(jti))
+                ledger_record(
+                    request, category="auth", action="logout", actor=str(claims.get("actor_id", claims.get("sub", ""))),
+                    role=str(claims.get("role", "")), outcome="success", summary="Operator signed out; token revoked.",
+                    details={"jti": jti},
+                )
             except HTTPException:
                 pass
         return {"logged_out": True}
@@ -1659,7 +1793,27 @@ def create_app(
 
         target_service = body.service or _default_service(container)
         updates = body.model_dump(exclude_none=True, exclude={"service"})
+        try:
+            slo_before = serialize_domain(cfg_mgr.get_slo(target_service))
+        except Exception:  # noqa: BLE001
+            slo_before = None
         updated_slo = cfg_mgr.update_slo(service=target_service, updates=updates, persist=False)
+        if hasattr(store, "set_runtime_state"):
+            existing = (store.get_runtime_state("slo_overrides") or ({}, ""))[0]
+            merged = dict(existing)
+            svc_ov = dict(merged.get(target_service) or {})
+            svc_ov.update(updates)
+            merged[target_service] = svc_ov
+            ts = store.set_runtime_state("slo_overrides", merged)
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["slo_overrides"] = ts
+        ledger_record(
+            request, category="config", action="slo_updated", actor=actor, role=role, outcome="success",
+            summary=f"SLO for {target_service} changed: {', '.join(sorted(updates)) or 'no fields'}",
+            details={"service": target_service, "changes": updates, "before": slo_before,
+                     "after": serialize_domain(updated_slo)},
+        )
 
         # Recompute SLO evaluation on stored incidents for this service without re-ingest
         recomputed: List[Dict[str, Any]] = []
@@ -2478,6 +2632,11 @@ def create_app(
 
         container = _get_container(request)
         raw_updates = body.model_dump(exclude_none=True)
+        _cfg_mgr_before = _get_config_manager(_get_container(request))
+        try:
+            adapters_before = json.loads(json.dumps(_cfg_mgr_before.get_adapters_config(), default=str))
+        except Exception:  # noqa: BLE001
+            adapters_before = None
         if not raw_updates:
             raise DomainError(
                 ErrorCode.VALIDATION_ERROR,
@@ -2506,6 +2665,22 @@ def create_app(
                 raise DomainError(ErrorCode.SERVICE_UNAVAILABLE, "Config manager unavailable.")
             updated_cfg = cfg_mgr.update_adapters(updates, persist=False)
 
+        store = _get_store(container)
+        if store is not None and hasattr(store, "set_runtime_state"):
+            persisted_adp: Dict[str, Any] = dict(updated_cfg.get("adapters") or {})
+            if (updated_cfg.get("paths") or {}).get("reading_mode"):
+                persisted_adp["reading_mode"] = updated_cfg["paths"]["reading_mode"]
+            if updated_cfg.get("llm"):
+                persisted_adp["llm"] = {
+                    k: updated_cfg["llm"][k]
+                    for k in ("model", "provider", "endpoint")
+                    if k in updated_cfg["llm"]
+                }
+            ts = store.set_runtime_state("adapter_overrides", persisted_adp)
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["adapter_overrides"] = ts
+
         llm_cfg = updated_cfg.get("llm") or {}
         supported_models = list(llm_cfg.get("supported_local_models") or [])
         active_model = llm_cfg.get("model")
@@ -2521,7 +2696,7 @@ def create_app(
                 "llm_model": active_model,
             },
         )
-        return {
+        _swap_result = {
             "adapters": updated_cfg.get("adapters", {}),
             "paths": updated_cfg.get("paths", {}),
             "llm_model": active_model,
@@ -2529,6 +2704,18 @@ def create_app(
             "supported_local_models": supported_models,
             "swapped_by": actor,
         }
+        try:
+            adapters_after = json.loads(json.dumps(_cfg_mgr_before.get_adapters_config(), default=str))
+        except Exception:  # noqa: BLE001
+            adapters_after = None
+        ledger_record(
+            request, category="config", action="adapters_updated", actor=actor, role=role, outcome="success",
+            summary=f"Adapters changed: {', '.join(sorted(raw_updates))}",
+            details={"changes": raw_updates, "before": (adapters_before or {}).get("adapters"),
+                     "after": (adapters_after or {}).get("adapters"),
+                     "llm_before": (adapters_before or {}).get("llm"), "llm_after": (adapters_after or {}).get("llm")},
+        )
+        return _swap_result
 
     @api.get("/agent/status")
     def get_agent_status(request: Request) -> Dict[str, Any]:
@@ -2762,6 +2949,11 @@ def create_app(
             raise DomainError(ErrorCode.SERVICE_UNAVAILABLE, "Config manager unavailable.")
 
         updated = cfg_mgr.update_autonomy(kill_switch=body.active)
+        if hasattr(store, "set_runtime_state"):
+            ts = store.set_runtime_state("kill_switch", {"active": bool(body.active)})
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["kill_switch"] = ts
         store.append_audit_event(
             AuditEvent(
                 id=f"EVT-{uuid.uuid4().hex[:10]}",
@@ -3174,20 +3366,76 @@ def create_app(
         items = container.activity_since(after, limit) if hasattr(container, "activity_since") else []
         return {"items": items, "last_seq": items[-1]["seq"] if items else after}
 
+    def _require_signed_in(request: Request) -> Tuple[str, str]:
+        actor, role, _ = resolve_actor(request)
+        if role == ANONYMOUS_ROLE:
+            raise HTTPException(status_code=401, detail="Sign in to read the audit log.")
+        return actor, role
+
     @api.get("/audit-log")
     def get_audit_log(
         request: Request,
         limit: int = Query(default=200, ge=1, le=1000),
+        before_seq: Optional[int] = Query(default=None, ge=1),
+        category: Optional[str] = Query(default=None),
         actor: Optional[str] = Query(default=None),
+        outcome: Optional[str] = Query(default=None),
         event_type: Optional[str] = Query(default=None),
         incident_id: Optional[str] = Query(default=None),
+        q: Optional[str] = Query(default=None, max_length=200),
     ) -> Dict[str, Any]:
-        """Every audit event across all incidents, newest first (read-only)."""
+        """The tamper-evident audit ledger, newest first: requests, decisions, model calls, settings."""
+        _require_signed_in(request)
         store = _get_store(_get_container(request))
-        if not hasattr(store, "list_audit_events"):
-            return {"events": [], "count": 0}
-        events = store.list_audit_events(limit=limit, actor=actor, event_type=event_type, incident_id=incident_id)
-        return {"events": [serialize_domain(e) for e in events], "count": len(events)}
+        if not hasattr(store, "list_ledger"):
+            return {"events": [], "count": 0, "next_before_seq": None}
+        entries = store.list_ledger(
+            limit=limit, before_seq=before_seq, category=category, actor=actor, outcome=outcome,
+            incident_id=incident_id, action=event_type, q=q,
+        )
+        for e in entries:  # fields the earlier UI expects
+            e["event_type"] = e["action"]
+            e["timestamp"] = e["recorded_at"]
+            e["entity_id"] = e["incident_id"] or e["category"]
+        return {
+            "events": entries,
+            "count": len(entries),
+            "next_before_seq": entries[-1]["seq"] if len(entries) == limit else None,
+        }
+
+    @api.get("/audit-log/verify")
+    def verify_audit_log(request: Request) -> Dict[str, Any]:
+        """Recompute the SHA-256 hash chain over every ledger entry and report the first break, if any."""
+        _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        result = store.verify_ledger() if hasattr(store, "verify_ledger") else {"ok": False, "reason": "no ledger"}
+        result["verified_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
+    @api.get("/audit-log/stats")
+    def audit_log_stats(request: Request) -> Dict[str, Any]:
+        _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        return store.ledger_stats() if hasattr(store, "ledger_stats") else {"total": 0}
+
+    @api.get("/audit-log/export")
+    def export_audit_log(request: Request) -> StreamingResponse:
+        """The whole ledger as NDJSON, oldest first, with hashes, so it can be verified offline."""
+        actor, _ = _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        from app.adapters.storage import _ledger_row_to_dict
+
+        def _lines() -> Any:
+            for row in store.iter_ledger():
+                yield json.dumps(_ledger_row_to_dict(row), default=str) + "\n"
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return StreamingResponse(
+            _lines(),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="chabagan-audit-{stamp}.ndjson"',
+                     "X-Exported-By": actor},
+        )
 
     @api.get("/changes")
     def get_changes(request: Request) -> Dict[str, Any]:

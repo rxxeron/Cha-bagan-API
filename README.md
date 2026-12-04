@@ -129,6 +129,18 @@ Our implementation strictly separates pure domain policy from infrastructure I/O
 
 ---
 
+**Tamper-evident audit ledger.** Everything the platform does is stored in the `audit_ledger` table:
+every state-changing API request and every denied request (actor, role, body with secrets redacted, status,
+latency, request ID), sign-ins and failed sign-ins, SLO and adapter changes with before/after values, every
+incident decision, every agent step, and every model prompt and answer. Each entry carries a SHA-256 hash of
+the previous entry, so editing, reordering or deleting any entry breaks the chain; database triggers refuse
+`UPDATE` and `DELETE` on the table (SQLite and PostgreSQL), and a demo reset never clears it. Read it on the
+**Audit log** page or via `GET /audit-log`, check it with `GET /audit-log/verify`, and export it for offline
+verification with `GET /audit-log/export` (NDJSON). All require sign-in. Set `AUDIT_LOG_READS=1` to also record
+read-only requests (off by default because the console polls).
+
+---
+
 ### 2. Setup & Installation
 
 **Prerequisites:** Python `3.11+` (tested on `3.14.6`), Docker Desktop (for R17 HA Postgres/Nginx and the live OTel stack), Node.js `20+` (optional — `app/ui/dist/` is pre-built), and [Ollama](https://ollama.com) (for local LLM reasoning).

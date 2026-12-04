@@ -13,8 +13,17 @@ diagrams/node_modules/
 .DS_Store
 .env
 
+# Local tooling, environments & stray root exports
+.venv-train/
+.claude/
+.ruff_cache/
+AI_Builders_Hackathon_2026_Schedule_Transport_Guide_.pdf
+architectural.pdf
+architectural 2.pdf
+mermaid-diagram.svg
+
 # Model training (training/): generated datasets, weights and caches stay local
 training/data/
 training/output/
-training/reports/*.json
+training/reports/
 unsloth_compiled_cache/

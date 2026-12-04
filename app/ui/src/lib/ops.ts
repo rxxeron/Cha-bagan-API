@@ -36,6 +36,19 @@ export interface AuditLogEvent {
   actor: string;
   summary: string;
   details: Record<string, unknown>;
+  seq?: number;
+  category?: string;
+  action?: string;
+  role?: string;
+  outcome?: string;
+  request_id?: string;
+  method?: string;
+  path?: string;
+  status_code?: number;
+  duration_ms?: number;
+  client_ip?: string;
+  prev_hash?: string;
+  hash?: string;
 }
 
 export interface ChangeRecordView {
@@ -136,12 +149,55 @@ export interface ServiceBudget {
   consumers: BudgetConsumer[];
 }
 
+export interface LedgerVerify {
+  ok: boolean;
+  entries: number;
+  broken_at_seq: number | null;
+  reason: string;
+  head_hash: string;
+  verified_at: string;
+}
+
+export interface LedgerStats {
+  total: number;
+  by_category: Record<string, number>;
+  by_outcome: Record<string, number>;
+}
+
+export interface AuditLogQuery {
+  limit?: number;
+  before_seq?: number;
+  category?: string;
+  outcome?: string;
+  actor?: string;
+  event_type?: string;
+  incident_id?: string;
+  q?: string;
+}
+
+async function downloadAuditExport(): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch('/audit-log/export', { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const name = /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'chabagan-audit.ndjson';
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export const ops = {
   getOwnership: () =>
     getJson<{ services: { id: string; owner: string; edge_path: boolean }[]; teams: Record<string, string[]> }>('/ownership'),
   getErrorBudget: () => getJson<{ services: ServiceBudget[]; provenance: string }>('/error-budget'),
-  getAuditLog: (p: { limit?: number; actor?: string; event_type?: string; incident_id?: string } = {}) =>
-    getJson<{ events: AuditLogEvent[]; count: number }>(`/audit-log${qs(p)}`),
+  getAuditLog: (p: AuditLogQuery = {}) =>
+    getJson<{ events: AuditLogEvent[]; count: number; next_before_seq: number | null }>(`/audit-log${qs({ ...p })}`),
+  verifyAuditLog: () => getJson<LedgerVerify>('/audit-log/verify'),
+  getAuditStats: () => getJson<LedgerStats>('/audit-log/stats'),
+  exportAuditLog: downloadAuditExport,
   getChanges: () => getJson<ChangesView>('/changes'),
   getLogs: (p: { service?: string; level?: string; q?: string; trace_id?: string; limit?: number } = {}) =>
     getJson<{ logs: LogLineView[]; count: number }>(`/logs${qs(p)}`),

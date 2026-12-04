@@ -8,6 +8,7 @@ from pathlib import Path
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional
 
+from app.adapters import audit_sink
 from app.adapters.config_loader import (
     ConfigManager,
     DEFAULT_CONFIG_DIR,
@@ -139,7 +140,9 @@ class RuntimeContainer:
                 timeout_seconds=float(llm_cfg.get("timeout_seconds", 45.0)),
                 temperature=float(llm_cfg.get("temperature", 0.0)),
                 num_ctx=int(llm_cfg.get("num_ctx", 4096)),
-                response_format=str(llm_cfg.get("format", "json")),
+                response_format=str(llm_cfg.get("format", "")),
+                think=bool(llm_cfg.get("think", False)),
+                use_system_prompt=bool(llm_cfg.get("use_system_prompt", True)),
                 resilience_config=resilience_cfg,
             ),
             "fault": FaultReplayReasoningAdapter(),
@@ -159,6 +162,8 @@ class RuntimeContainer:
             ),
         }
 
+        if hasattr(self.store, "append_ledger"):
+            audit_sink.install(self.store.append_ledger)
         self.event_bus = DomainEventBus()
         self.event_bus.subscribe("*", self._forward_audit_event_to_sse)
         self.activity_feed: Deque[Dict[str, Any]] = deque(maxlen=400)
@@ -176,6 +181,12 @@ class RuntimeContainer:
             self._activity_seq += 1
             entry = {"seq": self._activity_seq, **item}
             self.activity_feed.append(entry)
+        audit_sink.record(
+            category="agent", action=str(item.get("kind") or "activity"), actor=str(item.get("actor") or "agent"),
+            role="agent", outcome="error" if "fail" in str(item.get("kind", "")) else "success",
+            incident_id=str(item.get("incident_id") or ""), duration_ms=int(item.get("duration_ms") or 0),
+            summary=str(item.get("text") or item.get("kind") or "")[:1000], details=dict(item),
+        )
         try:
             self.notifications.publish_event("agent_activity", entry)
         except Exception:
@@ -243,7 +254,9 @@ class RuntimeContainer:
                     timeout_seconds=float(llm_cfg.get("timeout_seconds", 45.0)),
                     temperature=float(llm_cfg.get("temperature", 0.0)),
                     num_ctx=int(llm_cfg.get("num_ctx", 4096)),
-                    response_format=str(llm_cfg.get("format", "json")),
+                    response_format=str(llm_cfg.get("format", "")),
+                    think=bool(llm_cfg.get("think", False)),
+                    use_system_prompt=bool(llm_cfg.get("use_system_prompt", True)),
                     resilience_config=updated_cfg.get("resilience") or {},
                 )
             self.pipeline = self._build_pipeline()

@@ -6,8 +6,11 @@ PostgreSQL (`postgresql://...`) via `DATABASE_URL`.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import re
+import uuid
 import threading
 import time
 from dataclasses import asdict
@@ -121,6 +124,108 @@ class OperatorCorrectionRow(Base):
     actor: Mapped[str] = mapped_column(String(128), nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class RuntimeStateRow(Base):
+    """Shared key-value runtime config (SLO overrides, adapter selections, kill switch) across HA API instances."""
+
+    __tablename__ = "runtime_state"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class AuditLedgerRow(Base):
+    """Append-only, hash-chained audit ledger: every request, decision, model call and setting change.
+
+    Each row's `hash` is SHA-256 over the previous row's hash plus this row's canonical content, so editing,
+    reordering or deleting any earlier row breaks the chain that `verify_ledger()` walks. Database triggers
+    refuse UPDATE and DELETE on this table, and `reset_all()` never touches it.
+    """
+
+    __tablename__ = "audit_ledger"
+
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    recorded_at: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    action: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    actor: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False, default="")
+    request_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False, default="")
+    method: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    path: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    client_ip: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    user_agent: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    details_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+
+
+LEDGER_GENESIS_HASH = "0" * 64
+LEDGER_HASHED_FIELDS = (
+    "id", "recorded_at", "category", "action", "actor", "role", "outcome", "incident_id", "request_id",
+    "method", "path", "status_code", "duration_ms", "client_ip", "user_agent", "summary", "details_json",
+)
+_SECRET_KEY_RE = re.compile(
+    r"^(password|passwd|pass|secret|client_secret|token|access_token|refresh_token|id_token|bearer|api_key|apikey|"
+    r"authorization|cookie|set-cookie|approval_code|merge_approval_code|code|github_token)$",
+    re.I,
+)
+_MAX_DETAIL_CHARS = 60_000
+
+
+def redact_secrets(value: Any) -> Any:
+    """Replace values under secret-looking keys with a marker, recursively. Never store credentials."""
+    if isinstance(value, dict):
+        return {
+            k: ("[REDACTED]" if _SECRET_KEY_RE.search(str(k)) and v not in (None, "") else redact_secrets(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [redact_secrets(v) for v in value]
+    return value
+
+
+def ledger_hash(prev_hash: str, fields: Dict[str, Any]) -> str:
+    canonical = json.dumps({k: fields.get(k, "") for k in LEDGER_HASHED_FIELDS}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256((prev_hash + "|" + canonical).encode("utf-8")).hexdigest()
+
+
+def _ledger_row_to_dict(r: AuditLedgerRow) -> Dict[str, Any]:
+    try:
+        details = json.loads(r.details_json or "{}")
+    except ValueError:
+        details = {"raw": r.details_json}
+    return {
+        "seq": r.seq, "id": r.id, "recorded_at": r.recorded_at, "category": r.category, "action": r.action,
+        "actor": r.actor, "role": r.role, "outcome": r.outcome, "incident_id": r.incident_id,
+        "request_id": r.request_id, "method": r.method, "path": r.path, "status_code": r.status_code,
+        "duration_ms": r.duration_ms, "client_ip": r.client_ip, "user_agent": r.user_agent, "summary": r.summary,
+        "details": details, "prev_hash": r.prev_hash, "hash": r.hash,
+    }
+
+
+_LEDGER_TRIGGERS_SQLITE = (
+    "CREATE TRIGGER IF NOT EXISTS audit_ledger_no_update BEFORE UPDATE ON audit_ledger "
+    "BEGIN SELECT RAISE(ABORT, 'audit_ledger is append-only'); END;",
+    "CREATE TRIGGER IF NOT EXISTS audit_ledger_no_delete BEFORE DELETE ON audit_ledger "
+    "BEGIN SELECT RAISE(ABORT, 'audit_ledger is append-only'); END;",
+)
+_LEDGER_TRIGGERS_PG = (
+    "CREATE OR REPLACE FUNCTION audit_ledger_append_only() RETURNS trigger AS $$ "
+    "BEGIN RAISE EXCEPTION 'audit_ledger is append-only'; END; $$ LANGUAGE plpgsql;",
+    "DROP TRIGGER IF EXISTS audit_ledger_no_mutation ON audit_ledger;",
+    "CREATE TRIGGER audit_ledger_no_mutation BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_ledger "
+    "FOR EACH STATEMENT EXECUTE FUNCTION audit_ledger_append_only();",
+)
+_LEDGER_LOCK_KEY = 72839105
 
 
 # ---------------------------------------------------------------------------
@@ -453,8 +558,13 @@ class SQLAlchemyAuditStore:
                     with self.engine.begin() as conn:
                         conn.execute(text("SELECT pg_advisory_xact_lock(72839104)"))
                         Base.metadata.create_all(conn, checkfirst=True)
+                        for stmt in _LEDGER_TRIGGERS_PG:
+                            conn.execute(text(stmt))
                 else:
                     Base.metadata.create_all(self.engine, checkfirst=True)
+                    with self.engine.begin() as conn:
+                        for stmt in _LEDGER_TRIGGERS_SQLITE:
+                            conn.execute(text(stmt))
                 return
             except (IntegrityError, ProgrammingError):
                 if attempt == 2:
@@ -482,9 +592,17 @@ class SQLAlchemyAuditStore:
                 "idempotency_records": session.execute(delete(IdempotencyRecordRow)).rowcount or 0,
                 "error_budget_state": session.execute(delete(ErrorBudgetStateRow)).rowcount or 0,
                 "operator_corrections": session.execute(delete(OperatorCorrectionRow)).rowcount or 0,
+                "runtime_state": session.execute(delete(RuntimeStateRow)).rowcount or 0,
             }
             session.commit()
-            return {k: int(v) for k, v in counts.items()}
+            counts = {k: int(v) for k, v in counts.items()}
+        # The ledger is never wiped: the reset itself becomes a ledger entry.
+        self.append_ledger(
+            category="system", action="state_reset", actor="system", outcome="success",
+            summary="Demo state reset; operational tables cleared, audit ledger preserved.",
+            details={"rows_cleared": counts},
+        )
+        return counts
 
     # --- AuditStorePort ---
 
@@ -627,6 +745,17 @@ class SQLAlchemyAuditStore:
                     details_json=json.dumps(event.details, default=_json_default),
                 )
             )
+            self._add_ledger_row(
+                session,
+                category="incident",
+                action=event.event_type.value,
+                actor=event.actor,
+                outcome="success",
+                incident_id=event.incident_id,
+                summary=event.summary,
+                details={"event_id": event.id, "entity_id": event.entity_id, "domain_timestamp": event.timestamp,
+                         **(event.details or {})},
+            )
             if event.event_type in (
                 AuditEventType.INCIDENT_DETECTED,
                 AuditEventType.APPROVAL_REQUESTED,
@@ -680,6 +809,124 @@ class SQLAlchemyAuditStore:
                 for r in rows
             ]
 
+    # --- Append-only audit ledger ---
+
+    def _add_ledger_row(self, session: Session, **fields: Any) -> AuditLedgerRow:
+        """Add one chained ledger row inside an open session (caller commits). Serialised per database."""
+        if self.db_url.startswith("postgresql"):
+            session.execute(text(f"SELECT pg_advisory_xact_lock({_LEDGER_LOCK_KEY})"))
+        details = redact_secrets(fields.pop("details", None) or {})
+        details_json = json.dumps(details, default=_json_default, sort_keys=True)
+        if len(details_json) > _MAX_DETAIL_CHARS:
+            details_json = json.dumps({"truncated": True, "preview": details_json[:_MAX_DETAIL_CHARS]})
+        row_fields: Dict[str, Any] = {
+            "id": f"AUD-{uuid.uuid4().hex}",
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "category": str(fields.get("category") or "system")[:32],
+            "action": str(fields.get("action") or "unknown")[:128],
+            "actor": str(fields.get("actor") or "system")[:128],
+            "role": str(fields.get("role") or "")[:64],
+            "outcome": str(fields.get("outcome") or "success")[:32],
+            "incident_id": str(fields.get("incident_id") or "")[:64],
+            "request_id": str(fields.get("request_id") or "")[:64],
+            "method": str(fields.get("method") or "")[:16],
+            "path": str(fields.get("path") or "")[:512],
+            "status_code": int(fields.get("status_code") or 0),
+            "duration_ms": int(fields.get("duration_ms") or 0),
+            "client_ip": str(fields.get("client_ip") or "")[:64],
+            "user_agent": str(fields.get("user_agent") or "")[:256],
+            "summary": str(fields.get("summary") or ""),
+            "details_json": details_json,
+        }
+        # Include rows this session has added but not yet flushed, so two rows in one transaction chain.
+        session.flush()
+        last = session.scalar(select(AuditLedgerRow.hash).order_by(AuditLedgerRow.seq.desc()).limit(1))
+        prev = last or LEDGER_GENESIS_HASH
+        row = AuditLedgerRow(**row_fields, prev_hash=prev, hash=ledger_hash(prev, row_fields))
+        session.add(row)
+        session.flush()
+        return row
+
+    def append_ledger(self, **fields: Any) -> Dict[str, Any]:
+        """Append one entry to the tamper-evident audit ledger and return it."""
+        with self._lock, self._session() as session:
+            row = self._add_ledger_row(session, **fields)
+            session.commit()
+            return _ledger_row_to_dict(row)
+
+    def list_ledger(
+        self,
+        limit: int = 200,
+        before_seq: Optional[int] = None,
+        category: Optional[str] = None,
+        actor: Optional[str] = None,
+        outcome: Optional[str] = None,
+        incident_id: Optional[str] = None,
+        action: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Newest-first ledger entries with optional filters and keyset paging (`before_seq`)."""
+        with self._session() as session:
+            stmt = select(AuditLedgerRow)
+            if before_seq:
+                stmt = stmt.where(AuditLedgerRow.seq < before_seq)
+            if category:
+                stmt = stmt.where(AuditLedgerRow.category == category)
+            if actor:
+                stmt = stmt.where(AuditLedgerRow.actor == actor)
+            if outcome:
+                stmt = stmt.where(AuditLedgerRow.outcome == outcome)
+            if incident_id:
+                stmt = stmt.where(AuditLedgerRow.incident_id == incident_id)
+            if action:
+                stmt = stmt.where(AuditLedgerRow.action == action)
+            if q:
+                like = f"%{q}%"
+                stmt = stmt.where(
+                    AuditLedgerRow.summary.ilike(like) | AuditLedgerRow.path.ilike(like) | AuditLedgerRow.action.ilike(like)
+                )
+            rows = session.scalars(stmt.order_by(AuditLedgerRow.seq.desc()).limit(max(1, min(limit, 1000)))).all()
+            return [_ledger_row_to_dict(r) for r in rows]
+
+    def iter_ledger(self, batch: int = 1000):
+        """Oldest-first iteration over the whole ledger (export and verification)."""
+        after = 0
+        while True:
+            with self._session() as session:
+                rows = session.scalars(
+                    select(AuditLedgerRow).where(AuditLedgerRow.seq > after).order_by(AuditLedgerRow.seq).limit(batch)
+                ).all()
+            if not rows:
+                return
+            for r in rows:
+                yield r
+            after = rows[-1].seq
+
+    def verify_ledger(self) -> Dict[str, Any]:
+        """Recompute the whole hash chain. Any edited, reordered or removed row is reported."""
+        prev = LEDGER_GENESIS_HASH
+        count = 0
+        for r in self.iter_ledger():
+            fields = {k: getattr(r, k) for k in LEDGER_HASHED_FIELDS}
+            if r.prev_hash != prev:
+                return {"ok": False, "entries": count, "broken_at_seq": r.seq,
+                        "reason": "prev_hash does not match the previous entry (a row was removed or reordered)",
+                        "head_hash": prev}
+            if ledger_hash(prev, fields) != r.hash:
+                return {"ok": False, "entries": count, "broken_at_seq": r.seq,
+                        "reason": "content does not match its hash (the row was edited)", "head_hash": prev}
+            prev = r.hash
+            count += 1
+        return {"ok": True, "entries": count, "broken_at_seq": None, "reason": "", "head_hash": prev}
+
+    def ledger_stats(self) -> Dict[str, Any]:
+        with self._session() as session:
+            by_cat = dict(session.execute(
+                select(AuditLedgerRow.category, func.count()).group_by(AuditLedgerRow.category)).all())
+            by_outcome = dict(session.execute(
+                select(AuditLedgerRow.outcome, func.count()).group_by(AuditLedgerRow.outcome)).all())
+        return {"by_category": by_cat, "by_outcome": by_outcome, "total": sum(by_cat.values())}
+
     def list_audit_events(
         self,
         limit: int = 200,
@@ -731,6 +978,32 @@ class SQLAlchemyAuditStore:
             if row is None:
                 return None
             return json.loads(row.state_json)
+
+    def set_runtime_state(self, key: str, value: Dict[str, Any]) -> str:
+        """Persist shared runtime config (SLO / adapter / kill-switch overrides) across HA workers."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        blob = json.dumps(value, default=str)
+        with self._lock, self._session() as session:
+            row = session.get(RuntimeStateRow, key)
+            if row is None:
+                session.add(RuntimeStateRow(key=key, value_json=blob, updated_at=now_iso))
+            else:
+                row.value_json = blob
+                row.updated_at = now_iso
+            session.commit()
+        return now_iso
+
+    def get_runtime_state(self, key: str) -> Optional[tuple[Dict[str, Any], str]]:
+        """Read shared runtime config and its updated_at timestamp."""
+        with self._session() as session:
+            row = session.get(RuntimeStateRow, key)
+            if row is None:
+                return None
+            try:
+                data = json.loads(row.value_json)
+            except ValueError:
+                return None
+            return (data if isinstance(data, dict) else {}, str(row.updated_at or ""))
 
     def count_actions_since(self, since_iso: str) -> int:
         with self._session() as session:
