@@ -1,0 +1,49 @@
+# CHA-BAGAN OPS AI SLO configuration (R1: lives in config, not code).
+# Changing the objective recomputes SLI, error budget, burn rate, and tiers from stored data.
+
+services:
+  payments-api:
+    edge_path: true
+    measured_at: gateway-edge
+    objective: 0.999          # 99.9%
+    window_days: 30
+    budgeting_method: occurrences   # occurrences | timeslices
+    latency_objective_ms: 300
+    latency_percentile: 0.99
+    min_requests_for_page: 20
+    canary_dominance_ratio: 2.0
+    headline_window_minutes: 5
+    latency_window_minutes: 15
+    merchant_window_minutes: 120
+    default_requests_per_second: 100.0
+
+exclusions:
+  - id: canary-route
+    enabled: true
+    description: "Exclude requests routed to canary deployments"
+    match: { is_canary: true }
+  - id: mesh-local-rate-limit
+    enabled: true
+    description: "Exclude requests rejected by mesh-local rate limiting"
+    match: { mesh_rejected: true }
+  - id: retried-attempt
+    enabled: true
+    description: "Exclude internal retry attempts (attempt_number > 1)"
+    match: { attempt_number_gt: 1 }
+
+burn_rate_ladder:
+  - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
+  - { tier: 2, long: 6h,  short: 30m, factor: 6.0,  action: page }
+  - { tier: 3, long: 1d,  short: 2h,  factor: 3.0,  action: page }
+  - { tier: 4, long: 3d,  short: 6h,  factor: 1.0,  action: page }
+
+safety:
+  human_change_hold_minutes: 30
+  emergency_pattern: "^EMERGENCY-"
+  fleet_cascade_min_services: 5
+  self_heal_controllers:
+    - { name: argocd, path: infra/mesh, self_heal: true }
+
+timezone:
+  store: UTC
+  display: "+06:00"           # Bangladesh Standard Time
