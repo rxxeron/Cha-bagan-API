@@ -378,6 +378,7 @@ export interface AiAssessment {
 
 export interface IncidentDetail {
   ai?: AiAssessment | null;
+  has_counter_telemetry?: boolean;
   id: string;
   scenario_id?: string;
   dataset?: string;

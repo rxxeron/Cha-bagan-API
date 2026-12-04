@@ -117,6 +117,7 @@
   );
   const isVerified = $derived(Boolean(incident.verification?.verified) || incident.status === 'RESOLVED');
   const isClosed = $derived(incident.status === 'RESOLVED' || incident.status === 'DISMISSED');
+  const hasCounterTelemetry = $derived(incident.has_counter_telemetry !== false);
   let dismissReason = $state('');
 
   const currentStep = $derived.by((): number => {
@@ -529,7 +530,7 @@
           <h3 class="font-display text-sm font-bold text-stone-100">5. Recovery Verification</h3>
         </div>
         <div class="space-y-2.5 text-xs">
-          {#if onMeasureVerify}
+          {#if onMeasureVerify && hasCounterTelemetry}
             <button
               type="button"
               disabled={busy || !isExecuted || isClosed}
@@ -546,6 +547,10 @@
               </p>
             {/if}
             <p class="text-[11px] text-stone-400">Or record the operator's own judgement:</p>
+          {:else if onMeasureVerify}
+            <p class="rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+              Recorded 5-min snapshot (no post-fix counter telemetry). Tick <span class="font-mono">cause_removed</span> and <span class="font-mono">symptom_resolved</span> below to record operator-asserted verification.
+            </p>
           {/if}
           <label class="flex cursor-pointer items-center gap-2 text-stone-200">
             <input type="checkbox" bind:checked={causeRemoved} disabled={!isExecuted || isClosed} class="h-4 w-4 accent-emerald-400" />

@@ -674,6 +674,14 @@ def _serialize_incident(inc: Incident, container: Any = None) -> Dict[str, Any]:
         data["indicator"] = None
 
     tel_prov = _telemetry_provenance(container) if container is not None else "simulated"
+    has_counters = False
+    if container is not None:
+        try:
+            mp = _get_metrics_port(container)
+            has_counters = bool(mp is not None and mp.get_counter_series())
+        except Exception:  # noqa: BLE001
+            has_counters = False
+    data["has_counter_telemetry"] = has_counters
     slo_prov = getattr(inc.slo_evaluation, "provenance", None) or "implemented"
     attr_prov = (
         getattr(inc.attribution, "provenance", None)
