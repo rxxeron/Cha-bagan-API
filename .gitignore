@@ -1,6 +1,11 @@
 __pycache__/
 *.pyc
+.pytest_cache/
 .venv/
+data/
+*.db
+*.sqlite3
+app/ui/node_modules/
 fixtures/verbose/
 *.om
 tsdb-*/
