@@ -1,0 +1,49 @@
+# CHA-BAGAN OPS AI Hexagonal Adapter Selection (Section 19).
+# Swap adapters and LLM parameters here without touching app/core/.
+
+adapters:
+  telemetry: fixture        # fixture | stack (Prometheus/Loki/Tempo)
+  reasoning: rules          # rules | llm | fault
+  remediation: simulated    # simulated | git_pr
+  store: sqlite             # sqlite | postgres | memory
+  notifications: log        # log | webhook
+
+paths:
+  fixtures_dir: fixtures
+  corrected_fixtures_dir: fixtures/corrected
+  advanced_fixtures_dir: fixtures/advanced
+  agentic_fixtures_dir: fixtures/agentic
+  sqlite_path: data/chabagan.db
+  reading_mode: corrected   # part1 | corrected
+
+llm:
+  provider: ollama
+  model: gemma4:e4b
+  endpoint: http://localhost:11434
+  timeout_seconds: 30
+  temperature: 0.0
+  num_ctx: 4096
+  format: "json"
+  supported_local_models:
+    - gemma4:e4b
+    - gemma4:e2b
+    - qwen2.5-coder:7b
+
+stack:
+  prometheus_url: http://localhost:9090
+  loki_url: http://localhost:3100
+  tempo_url: http://localhost:3200
+  otel_collector_health_url: http://localhost:8889/metrics
+  timeout_seconds: 5.0
+  max_log_lines: 200
+  max_traces: 50
+
+resilience:
+  failure_threshold: 3
+  recovery_timeout_seconds: 20.0
+  max_concurrent: 8
+  acquire_timeout_seconds: 5.0
+  max_attempts: 2
+  max_retries_per_window: 10
+  retry_window_seconds: 60.0
+  base_backoff_seconds: 0.2
