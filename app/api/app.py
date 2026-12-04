@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Set, Tuple
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -2625,6 +2626,76 @@ def create_app(
             content=body,
             media_type="text/plain; version=0.0.4; charset=utf-8",
         )
+
+    # -----------------------------------------------------------------------
+    # 3b. Live Target Service Mesh Bridge (`TARGET_MESH_URL`, e.g. :9100)
+    # -----------------------------------------------------------------------
+    _ALLOWED_LIVE_FAULTS = {"connection-pool", "canary-fail", "latency"}
+
+    def _target_mesh_url() -> str:
+        return os.environ.get("TARGET_MESH_URL", "http://127.0.0.1:9100").rstrip("/")
+
+    @api.get("/mesh/live/state")
+    def get_live_mesh_state() -> Dict[str, Any]:
+        target_url = _target_mesh_url()
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.get(f"{target_url}/mesh/state")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    data["connected"] = True
+                    data["target_url"] = target_url
+                    return data
+        except Exception as exc:
+            return {"connected": False, "target_url": target_url, "detail": str(exc)}
+        return {"connected": False, "target_url": target_url, "detail": "unreachable"}
+
+    @api.post("/mesh/live/chaos/{fault}")
+    def trigger_live_mesh_chaos(fault: str, request: Request) -> Dict[str, Any]:
+        _actor, role, _is_human = resolve_actor(request)
+        require_permission(role, "execute", human_only=True)
+        if fault not in _ALLOWED_LIVE_FAULTS:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "INVALID_FAULT", "message": f"Allowed faults: {sorted(_ALLOWED_LIVE_FAULTS)}"},
+            )
+        target_url = _target_mesh_url()
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(f"{target_url}/mesh/chaos/{fault}")
+                resp.raise_for_status()
+                return {"ok": True, "fault": fault, "target_url": target_url, "result": resp.json()}
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "TARGET_MESH_UNREACHABLE", "message": str(exc)},
+            ) from exc
+
+    @api.post("/mesh/live/rollback")
+    def execute_live_mesh_rollback(request: Request) -> Dict[str, Any]:
+        _actor, role, _is_human = resolve_actor(request)
+        require_permission(role, "execute", human_only=True)
+        container = _get_container(request)
+        if container.config_manager.get_agent_config().kill_switch:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "KILL_SWITCH_ACTIVE",
+                    "message": "Global kill switch is active (L0); live mesh rollback blocked.",
+                    "detail": "Deactivate kill switch before executing live rollback.",
+                },
+            )
+        target_url = _target_mesh_url()
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                resp = client.post(f"{target_url}/mesh/rollback")
+                resp.raise_for_status()
+                return {"ok": True, "action": "live_mesh_rollback", "target_url": target_url, "result": resp.json()}
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "TARGET_MESH_UNREACHABLE", "message": str(exc)},
+            ) from exc
 
     # -----------------------------------------------------------------------
     # 4. Static Svelte UI Serving (`app/ui/dist/` when built)

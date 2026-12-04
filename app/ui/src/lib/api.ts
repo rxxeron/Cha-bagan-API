@@ -608,15 +608,43 @@ export const api = {
 
   async getServices(): Promise<ServiceInfo[]> {
     const res = await request<unknown>('/services');
-    const arr = Array.isArray(res) ? res : ((res as Record<string, unknown>).services as unknown[]) ?? [];
-    return arr as ServiceInfo[];
+    const raw = Array.isArray(res) ? res : ((res as Record<string, unknown>).services as unknown[]) ?? [];
+    return (raw as Record<string, unknown>[]).map((r) => ({
+      name: String(r.name ?? r.id ?? 'unknown-service'),
+      owner: String(r.owner ?? r.team ?? 'TEAM-PLATFORM'),
+      edge_path: Boolean(r.edge_path ?? false),
+      tier: r.tier ? String(r.tier) : r.measured_at ? String(r.measured_at) : undefined,
+      repo: r.repo ? String(r.repo) : undefined,
+    }));
+  },
+
+  async getLiveMeshState(): Promise<Record<string, unknown>> {
+    try {
+      return await request<Record<string, unknown>>('/mesh/live/state');
+    } catch {
+      return { connected: false };
+    }
+  },
+
+  async triggerLiveMeshChaos(fault: 'connection-pool' | 'canary-fail' | 'latency'): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/mesh/live/chaos/${fault}`, { method: 'POST' });
+  },
+
+  async executeLiveMeshRollback(): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>('/mesh/live/rollback', { method: 'POST' });
   },
 
   async getSlo(): Promise<SloConfig[]> {
     const res = await request<unknown>('/slo');
-    const arr = Array.isArray(res)
+    const rawObj = res as Record<string, unknown>;
+    const rawContainer = Array.isArray(res)
       ? res
-      : ((res as Record<string, unknown>).slos ?? (res as Record<string, unknown>).services ?? [res]) as unknown[];
+      : rawObj.slos ?? rawObj.services ?? [res];
+    const arr = Array.isArray(rawContainer)
+      ? rawContainer
+      : rawContainer && typeof rawContainer === 'object'
+        ? Object.values(rawContainer as Record<string, unknown>)
+        : [];
     return arr.map((s: unknown) => {
       const r = s as Record<string, unknown>;
       const excl = Array.isArray(r.exclusions) ? r.exclusions : [];
@@ -1014,20 +1042,35 @@ export const api = {
         status: String(c?.status ?? (c?.reachable ? 'healthy' : 'offline')),
         url: c?.url ? String(c.url) : undefined,
         latency_ms: c?.latency_ms != null ? Number(c.latency_ms) : null,
-        detail: c?.detail ?? c?.error ? String(c.detail ?? c.error) : undefined,
+        detail:
+          c?.detail ?? c?.error
+            ? String(c.detail ?? c.error)
+            : (c?.resilience as Record<string, unknown> | undefined)?.last_error
+              ? String((c.resilience as Record<string, unknown>).last_error)
+              : undefined,
       }));
     }
 
     const rawDiag = res.diagnostics ?? res.faults ?? res.pipeline_faults ?? [];
     let diagnostics: PipelineFaultDiagnostic[] = [];
     if (Array.isArray(rawDiag)) {
-      diagnostics = (rawDiag as Record<string, unknown>[]).map((d, i) => ({
-        code: String(d.code ?? d.id ?? `DIAG-${i + 1}`),
-        title: String(d.title ?? d.name ?? d.code ?? 'Pipeline Check'),
-        detected: Boolean(d.detected ?? d.active ?? d.fault ?? false),
-        severity: d.severity ? String(d.severity) : d.detected ? 'warning' : 'info',
-        detail: String(d.detail ?? d.message ?? ''),
-      }));
+      diagnostics = (rawDiag as Record<string, unknown>[]).map((d, i) => {
+        const faultType = d.type ? String(d.type) : '';
+        const detected = Boolean(d.detected ?? d.active ?? d.fault ?? Boolean(faultType));
+        return {
+          code: String(d.code ?? (faultType || d.id) ?? `DIAG-${i + 1}`),
+          title: String(
+            d.title ??
+              d.name ??
+              (faultType ? faultType.replace(/_/g, ' ').toUpperCase() : null) ??
+              d.code ??
+              'Pipeline Check'
+          ),
+          detected,
+          severity: d.severity ? String(d.severity) : detected ? 'warning' : 'info',
+          detail: String(d.detail ?? d.summary ?? d.message ?? ''),
+        };
+      });
     } else if (rawDiag && typeof rawDiag === 'object') {
       diagnostics = Object.entries(rawDiag as Record<string, unknown>).map(([k, v]) => {
         if (typeof v === 'object' && v !== null) {
