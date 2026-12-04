@@ -15,6 +15,7 @@ export interface AuthAccount {
   display_name: string;
   role: RoleId | string;
   team?: string;
+  owns_team?: string;
   permissions: AuthPermissions | string[];
   demo_hint?: string;
 }
@@ -25,6 +26,7 @@ export interface AuthUser {
   display_name: string;
   role: RoleId | string;
   team?: string;
+  owns_team?: string;
   permissions: AuthPermissions | string[];
 }
 

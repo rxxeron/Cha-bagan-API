@@ -111,7 +111,35 @@ export interface SeriesPoint {
   latency_ms: number | null;
 }
 
+export interface BudgetConsumer {
+  id: string;
+  title: string;
+  severity: string;
+  status: string;
+  scenario?: string | null;
+  created_at: string;
+  burn_rate: number;
+  budget_consumed_fraction: number;
+  share_of_budget_used: number;
+}
+
+export interface ServiceBudget {
+  service: string;
+  owner: string;
+  objective: number;
+  window_days: number;
+  budgeting_method: string;
+  consumed_fraction: number;
+  remaining_fraction: number;
+  updated_at?: string | null;
+  open_incidents: number;
+  consumers: BudgetConsumer[];
+}
+
 export const ops = {
+  getOwnership: () =>
+    getJson<{ services: { id: string; owner: string; edge_path: boolean }[]; teams: Record<string, string[]> }>('/ownership'),
+  getErrorBudget: () => getJson<{ services: ServiceBudget[]; provenance: string }>('/error-budget'),
   getAuditLog: (p: { limit?: number; actor?: string; event_type?: string; incident_id?: string } = {}) =>
     getJson<{ events: AuditLogEvent[]; count: number }>(`/audit-log${qs(p)}`),
   getChanges: () => getJson<ChangesView>('/changes'),

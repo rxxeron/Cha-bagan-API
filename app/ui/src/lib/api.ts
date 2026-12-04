@@ -608,6 +608,7 @@ export const api = {
       display_name: String(u.display_name ?? u.username ?? username),
       role: String(u.role ?? 'sre-oncall'),
       team: u.team ? String(u.team) : undefined,
+      owns_team: u.owns_team ? String(u.owns_team) : undefined,
       permissions: (u.permissions as AuthUser['permissions']) ?? {},
     };
     return {
@@ -626,6 +627,7 @@ export const api = {
       display_name: String(u.display_name ?? u.actor_id ?? 'Operator'),
       role: String(u.role ?? 'sre-oncall'),
       team: u.team ? String(u.team) : undefined,
+      owns_team: u.owns_team ? String(u.owns_team) : undefined,
       permissions: (u.permissions as AuthUser['permissions']) ?? {},
     };
   },

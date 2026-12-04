@@ -211,6 +211,7 @@ SEEDED_OPERATOR_ACCOUNTS: Tuple[Dict[str, str], ...] = (
         "display_name": "Rafiqul Haque",
         "role": "service-owner",
         "team": "Payments Service Owner",
+        "owns_team": "TEAM-PAYMENTS",
         "demo_hint": "Approve, update SLO, verify & close (cannot execute or toggle kill switch)",
     },
     {
@@ -236,6 +237,7 @@ def _build_user_profile(account: Dict[str, str]) -> Dict[str, Any]:
         "display_name": account["display_name"],
         "role": role,
         "team": account["team"],
+        "owns_team": account.get("owns_team", ""),
         "permissions": _role_permissions_flags(role),
         "demo_hint": account["demo_hint"],
     }
@@ -1598,10 +1600,14 @@ def create_app(
         container = _get_container(request)
         metrics_port = _get_metrics_port(container)
         services = metrics_port.get_services() if metrics_port else []
-        return {
-            "count": len(services),
-            "services": [serialize_domain(s) for s in services],
-        }
+        catalog = _service_catalog(container)
+        rows = []
+        for s in services:
+            row = serialize_domain(s)
+            if not row.get("owner"):
+                row["owner"] = catalog.get(row.get("id", ""), {}).get("owner", "")
+            rows.append(row)
+        return {"count": len(rows), "services": rows}
 
     @api.get("/slo")
     def get_slo_config(
@@ -3084,6 +3090,78 @@ def create_app(
                 }
             )
         return {"question": question, **result}
+
+    def _service_catalog(container: Any) -> Dict[str, Dict[str, Any]]:
+        """Service ownership from the service catalogue (fixtures), whatever the telemetry mode."""
+        catalog: Dict[str, Dict[str, Any]] = {}
+        fixture = getattr(container, "fixture_telemetry", None)
+        for svc in (fixture.get_services() if fixture is not None else []):
+            catalog[svc.id] = {"id": svc.id, "owner": svc.owner, "edge_path": svc.edge_path}
+        return catalog
+
+    @api.get("/ownership")
+    def get_ownership(request: Request) -> Dict[str, Any]:
+        """Which team owns which service."""
+        catalog = _service_catalog(_get_container(request))
+        teams: Dict[str, List[str]] = {}
+        for svc in catalog.values():
+            teams.setdefault(svc["owner"] or "unowned", []).append(svc["id"])
+        return {"services": list(catalog.values()), "teams": teams}
+
+    @api.get("/error-budget")
+    def get_error_budget(request: Request) -> Dict[str, Any]:
+        """Per service with an SLO: remaining 30-day error budget and the incidents consuming it."""
+        container = _get_container(request)
+        cfg_mgr = _get_config_manager(container)
+        store = _get_store(container)
+        catalog = _service_catalog(container)
+        slos = cfg_mgr.get_all_slos() if hasattr(cfg_mgr, "get_all_slos") else {}
+        incidents = store.list_incidents()
+        out = []
+        for name, slo in slos.items():
+            state = store.get_error_budget_state(name) or {}
+            consumed = float(state.get("consumed_fraction", 0.0) or 0.0)
+            consumers = []
+            # The SLO evaluation records the service's running total; an incident's own share is the
+            # increase over the previous incident on the same service.
+            previous = 0.0
+            own = sorted(
+                (i for i in incidents if i.service == name and i.slo_evaluation is not None),
+                key=lambda i: i.created_at,
+            )
+            for inc in own:
+                running = float(inc.slo_evaluation.error_budget_consumed_fraction)
+                share = max(0.0, running - previous)
+                previous = max(previous, running)
+                consumers.append(
+                    {
+                        "id": inc.id,
+                        "title": inc.title,
+                        "severity": inc.severity.value,
+                        "status": inc.status.value,
+                        "scenario": inc.scenario,
+                        "created_at": inc.created_at,
+                        "burn_rate": round(inc.slo_evaluation.burn_rate, 2),
+                        "budget_consumed_fraction": round(share, 6),
+                        "share_of_budget_used": round(share / consumed, 4) if consumed > 0 else 0.0,
+                    }
+                )
+            consumers.sort(key=lambda c: c["budget_consumed_fraction"], reverse=True)
+            out.append(
+                {
+                    "service": name,
+                    "owner": catalog.get(name, {}).get("owner", ""),
+                    "objective": slo.objective,
+                    "window_days": slo.window_days,
+                    "budgeting_method": getattr(slo, "budgeting_method", "occurrences"),
+                    "consumed_fraction": round(consumed, 6),
+                    "remaining_fraction": round(max(0.0, 1.0 - consumed), 6),
+                    "updated_at": state.get("updated_at"),
+                    "open_incidents": sum(1 for c in consumers if c["status"] not in ("RESOLVED", "DISMISSED")),
+                    "consumers": consumers[:20],
+                }
+            )
+        return {"services": out, "provenance": "measured"}
 
     @api.get("/agent/activity")
     def get_agent_activity(

@@ -9,9 +9,11 @@
     Settings,
     Bot,
     MessageSquare,
+    Users,
+    Gauge,
   } from 'lucide-svelte';
 
-  export type AppPage = 'command' | 'incident-list' | 'ai' | 'chat' | 'services' | 'changes' | 'logs' | 'audit' | 'settings';
+  export type AppPage = 'command' | 'incident-list' | 'team' | 'budget' | 'ai' | 'chat' | 'services' | 'changes' | 'logs' | 'audit' | 'settings';
 
   interface Props {
     active: AppPage | 'incidents';
@@ -24,6 +26,8 @@
   const items: { id: AppPage; label: string; icon: typeof LayoutDashboard; hint: string }[] = [
     { id: 'command', label: 'Overview', icon: LayoutDashboard, hint: 'Live health, burn and alerts' },
     { id: 'incident-list', label: 'Incidents', icon: Siren, hint: 'All incidents by level and type' },
+    { id: 'team', label: 'My team', icon: Users, hint: 'Service owner: your services and incidents naming them' },
+    { id: 'budget', label: 'Error budget', icon: Gauge, hint: 'Manager: budget left and which incidents spent it' },
     { id: 'ai', label: 'AI activity', icon: Bot, hint: 'What the agent is doing, live' },
     { id: 'chat', label: 'Ask CHA-BAGAN', icon: MessageSquare, hint: 'Ask questions about incidents and services' },
     { id: 'services', label: 'Services', icon: Server, hint: 'Per-service SLI, errors, latency' },

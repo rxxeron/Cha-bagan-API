@@ -34,6 +34,8 @@
   import SettingsPage from './components/pages/SettingsPage.svelte';
   import AgentActivityPage from './components/pages/AgentActivityPage.svelte';
   import ChatPage from './components/pages/ChatPage.svelte';
+  import MyTeamPage from './components/pages/MyTeamPage.svelte';
+  import ErrorBudgetPage from './components/pages/ErrorBudgetPage.svelte';
   import { isClosedStatus } from './lib/ops';
   import IncidentWorkspace, { type TabId } from './components/IncidentWorkspace.svelte';
   import ScenarioDrawer from './components/ScenarioDrawer.svelte';
@@ -59,7 +61,7 @@
 
   let scenarios = $state<ScenarioInfo[]>(DEFAULT_SCENARIOS);
   let services = $state<ServiceInfo[]>([]);
-  type ViewId = 'command' | 'incidents' | 'incident-list' | 'ai' | 'chat' | 'services' | 'changes' | 'logs' | 'audit' | 'settings';
+  type ViewId = 'command' | 'incidents' | 'incident-list' | 'team' | 'budget' | 'ai' | 'chat' | 'services' | 'changes' | 'logs' | 'audit' | 'settings';
   let activeView = $state<ViewId>('command');
   let servicesPageSlug = $state<string | null>(null);
   let activePanel = $state<PanelKey>('services');
@@ -87,7 +89,7 @@
       const svc = parts[1] ? decodeURIComponent(parts[1]) : null;
       return { view: 'services', panel: 'services', serviceSlug: svc, incidentId: null, tab: null, canonical: svc ? `/ui/services/${encodeURIComponent(svc)}` : '/ui/services' };
     }
-    if (parts[0] === 'changes' || parts[0] === 'logs' || parts[0] === 'audit' || parts[0] === 'settings' || parts[0] === 'ai' || parts[0] === 'chat') {
+    if (parts[0] === 'changes' || parts[0] === 'logs' || parts[0] === 'audit' || parts[0] === 'settings' || parts[0] === 'ai' || parts[0] === 'chat' || parts[0] === 'team' || parts[0] === 'budget') {
       return { view: parts[0], panel: 'services', serviceSlug: null, incidentId: null, tab: null, canonical: `/ui/${parts[0]}` };
     }
 
@@ -311,8 +313,18 @@
     await refreshSelectedIncident(id);
   }
 
+  // Each role lands on the page answering its question (brief section 2, "Who this is for").
+  function goToRoleHome(role: string, force = false) {
+    const path = typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') : '';
+    const atDefault = path === '' || path === '/ui' || path === '/ui/command' || path === '/ui/command/services';
+    if (!force && !atDefault) return;
+    if (role === 'service-owner') goToPage('team');
+    else if (role === 'engineering-manager') goToPage('budget');
+  }
+
   function handleAuthenticated(session: AuthSession) {
     user = session.user;
+    goToRoleHome(session.user.role, true);
     showSuccess(`Signed in as ${session.user.display_name}`, `Role: ${session.user.role}`);
     refreshAll();
   }
@@ -798,6 +810,7 @@
         try {
           user = await api.getMe();
           authChecking = false;
+          goToRoleHome(user.role);
           void refreshAll();
           return;
         } catch {
@@ -960,6 +973,18 @@
       />
     {:else if activeView === 'ai'}
       <AgentActivityPage onOpenIncident={(id) => goToIncidents(id, 'trajectory')} />
+    {:else if activeView === 'team' && user}
+      <MyTeamPage
+        {user}
+        {incidents}
+        onOpenIncident={(id, tab) => goToIncidents(id, tab ?? 'observe')}
+        onOpenService={(svc) => {
+          activeView = 'services';
+          selectServicesPageSlug(svc);
+        }}
+      />
+    {:else if activeView === 'budget'}
+      <ErrorBudgetPage onOpenIncident={(id) => goToIncidents(id, 'observe')} />
     {:else if activeView === 'chat'}
       <ChatPage
         onOpenIncident={(id) => goToIncidents(id, 'observe')}
