@@ -226,7 +226,7 @@
                     </span>
                   </div>
                   <div class="flex flex-col gap-1">
-                    {#each (adapters.supported_local_models?.length ? adapters.supported_local_models : ['gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b']) as mdl (mdl)}
+                    {#each Array.from(new Set(adapters.supported_local_models?.length ? adapters.supported_local_models : ['chabagan-ops:4b', 'gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b'])) as mdl (mdl)}
                       <button
                         type="button"
                         disabled={busy}
