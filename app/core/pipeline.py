@@ -1056,7 +1056,7 @@ class IncidentPipeline(IncidentCommandPort):
 
         if signals:
             cause_growth = _growth(tail)
-            cause_removed = cause_growth == 0.0
+            cause_removed = abs(cause_growth) <= 1e-9
             cause_note = (
                 f"cause signal for {mechanism}: +{cause_growth:g} over the last {policy.hold_minutes} min"
             )

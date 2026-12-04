@@ -288,15 +288,25 @@ function normalizeSafetyGates(raw: unknown): SafetyGateCheck[] {
           : g.status === 'pass' || g.verdict === 'pass'
     );
     const isPending = !passed && (g.status === 'pending' || g.severity === 'warn');
+    let gateStatus: SafetyGateCheck['status'] = 'block';
+    let gateSeverity: SafetyGateCheck['severity'] = 'block';
+    if (passed) {
+      gateStatus = 'pass';
+      gateSeverity = 'pass';
+    } else if (isPending) {
+      gateStatus = 'pending';
+      gateSeverity = 'warn';
+    }
+    const errCode = typeof g.error_code === 'string' ? g.error_code : null;
     return {
       gate: String(g.gate ?? g.name ?? g.id ?? `gate_${idx}`),
       label: String(g.label ?? g.gate ?? g.name ?? `Gate ${idx + 1}`),
       passed,
       blocked: !passed && !isPending,
-      status: passed ? 'pass' : isPending ? 'pending' : 'block',
-      severity: passed ? 'pass' : isPending ? 'warn' : 'block',
+      status: gateStatus,
+      severity: gateSeverity,
       reason: String(g.reason ?? g.message ?? (passed ? 'Check passed' : 'Blocked by safety policy')),
-      error_code: g.error_code ? String(g.error_code) : null,
+      error_code: errCode,
     };
   });
 }
@@ -498,7 +508,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     verification:
       ((raw.verification ??
         (Array.isArray(raw.verifications) && raw.verifications.length
-          ? raw.verifications[raw.verifications.length - 1]
+          ? raw.verifications.at(-1)
           : null)) as IncidentDetail['verification']) || null,
     trajectory: normalizeTrajectory(raw.trajectory ?? raw.agent_trajectory),
     trajectory_budget: trajectoryBudget,

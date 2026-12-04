@@ -2097,7 +2097,7 @@ def create_app(
         fault_id: Optional[str] = Query(default=None),
         body: Optional[ScenarioRunRequest] = None,
     ) -> Dict[str, Any]:
-        actor, role, _ = resolve_actor(request, body_actor=body.actor if body else None)
+        _, role, _ = resolve_actor(request, body_actor=body.actor if body else None)
         require_permission(role, "run_scenario")
 
         effective_dataset = (body.dataset if body and body.dataset else dataset).lower()
