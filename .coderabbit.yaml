@@ -1,0 +1,44 @@
+language: en-US
+early_access: false
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!app/ui/dist/**"
+    - "!app/ui/package-lock.json"
+    - "!fixtures/**"
+  path_instructions:
+    - path: "app/core/**"
+      instructions: >
+        Enforce strict Hexagonal Architecture: app/core/ MUST ONLY import Python
+        standard library modules and app.core.*. Flag any third-party, DB, HTTP,
+        FastAPI, Pydantic, YAML, or LLM SDK imports. Also flag any hardcoded
+        fixture/record IDs (REQ-*, LOG-*, SPN-*, CFG-*), scenario letters,
+        hardcoded service names, or magic thresholds not read from config.
+    - path: "app/adapters/**"
+      instructions: >
+        Check Anti-Corruption Layer boundaries, Circuit Breaker / Bulkhead / Retry
+        Budget resilience wrappers, DB-backed idempotency, Transactional Outbox
+        correctness, and zero hardcoded fixture IDs or magic constants.
+    - path: "app/api/**"
+      instructions: >
+        Verify validation order (schema -> ID resolution -> idempotency -> auth/approval
+        -> state preconditions), distinct 409 conflict codes, RBAC header checks,
+        human-only closure gating, and structured {"error", "message", "detail"} errors.
+    - path: "app/ui/**"
+      instructions: >
+        Verify Svelte 5 runes usage, proper error handling with ApiError details,
+        UTC+6 (BST) timestamp display, accessibility, and zero leaked secrets.
+    - path: "app/tests/**"
+      instructions: >
+        Verify tests cover R1-R17, Scenarios A-R + variants, architecture purity,
+        and zero-hardcoding enforcement without relying on fragile mocks.
+chat:
+  auto_reply: true
