@@ -3,7 +3,22 @@
 @layer base {
   :root {
     color-scheme: dark;
-    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --bg-canvas: #060908;
+    --bg-surface: #0b100e;
+    --bg-elevated: #111815;
+    --border-hairline: rgba(255, 255, 255, 0.075);
+    --accent-jade: #34d399;
+    --accent-amber: #fbbf24;
+    --accent-crimson: #f87171;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  h1, h2, .font-display {
+    font-family: 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  .font-editorial {
+    font-family: 'Instrument Serif', Georgia, serif;
   }
 
   code, pre, .font-mono {
@@ -13,8 +28,11 @@
 
   body {
     margin: 0;
-    background-color: #080c14;
-    color: #e2e8f0;
+    background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(1100px 500px at 50% -10%, rgba(16, 185, 129, 0.065), transparent 65%),
+      radial-gradient(700px 400px at 90% 100%, rgba(245, 158, 11, 0.035), transparent 70%);
+    color: #f0f4f1;
     overflow-x: hidden;
   }
 }
@@ -23,18 +41,48 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Sleek dark scrollbars */
+/* Signature Cha-Bagan architectural surface with subtle top specular hairline */
+.surface-card {
+  background: linear-gradient(180deg, rgba(19, 27, 23, 0.92) 0%, rgba(11, 16, 14, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 32px -12px rgba(0, 0, 0, 0.6);
+}
+
+.surface-inset {
+  background: rgba(6, 9, 8, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+@keyframes meshPulse {
+  0%, 100% {
+    stroke-dashoffset: 24;
+    opacity: 0.75;
+  }
+  50% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.animate-mesh-flow {
+  stroke-dasharray: 4 4;
+  animation: meshPulse 2.4s linear infinite;
+}
+
+/* Sleek dark obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b111d;
+  background: #070a09;
 }
 ::-webkit-scrollbar-thumb {
-  background: #243247;
-  border-radius: 3px;
+  background: #1f2b25;
+  border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334766;
+  background: #2f4238;
 }

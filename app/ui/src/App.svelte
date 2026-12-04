@@ -633,13 +633,13 @@
 </script>
 
 {#if authChecking}
-  <div class="flex min-h-screen items-center justify-center bg-[#080C14] font-mono text-xs text-slate-400">
+  <div class="flex min-h-screen items-center justify-center bg-[#060908] font-mono text-xs text-stone-400">
     Verifying operator session...
   </div>
 {:else if !user}
   <LoginView onAuthenticated={handleAuthenticated} />
 {:else}
-  <div class="flex min-h-screen flex-col bg-[#080C14] text-slate-100">
+  <div class="flex min-h-screen flex-col bg-[#060908] text-stone-100">
     <TopBar
       {user}
       onLogout={handleLogout}
@@ -698,22 +698,21 @@
         />
       {:else}
         <main class="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div class="max-w-lg rounded-2xl border border-white/[0.08] bg-[#0F1624] p-8 shadow-2xl">
-            <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-cyan-500/35 bg-cyan-500/10 text-cyan-400">
+          <div class="surface-card max-w-lg rounded-3xl p-8 shadow-2xl">
+            <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/35 bg-emerald-400/10 text-emerald-300">
               <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 2L2 7l10 5 10-5-10-5z" />
-                <path d="M2 17l10 5 10-5" />
-                <path d="M2 12l10 5 10-5" />
+                <path d="M12 3c4 4 6 7 6 10a6 6 0 1 1-12 0c0-3 2-6 6-10z" />
+                <path d="M12 9v8" stroke-opacity="0.7" />
               </svg>
             </div>
-            <h2 class="text-base font-bold text-white">Service Mesh Incident Commander</h2>
-            <p class="mt-2 text-xs leading-relaxed text-slate-400">
-              Select an active incident from the left queue or open the Scenario Runner (<span class="font-mono text-cyan-300">Ctrl+K</span>) to execute Scenarios A–R and Variants.
+            <h2 class="font-display text-lg font-bold text-white">Service Mesh Incident Commander</h2>
+            <p class="mt-2 text-xs leading-relaxed text-stone-400">
+              Select an active incident from the left queue or open the Scenario Runner (<span class="font-mono text-emerald-300">Ctrl+K</span>) to execute Scenarios A–R and Variants.
             </p>
             <button
               type="button"
               onclick={() => (scenarioDrawerOpen = true)}
-              class="mt-5 rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+              class="mt-5 rounded-xl bg-emerald-400 px-4 py-2 font-display text-xs font-bold text-stone-950 transition hover:bg-emerald-300"
             >
               + Open Scenario Runner &amp; Judge Demo
             </button>
