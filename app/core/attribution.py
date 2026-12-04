@@ -660,7 +660,8 @@ class AttributionEngine:
             for c in candidates[1:]:
                 ruled_out.append(
                     f"Lower-ranked candidate {c.object_kind}/{c.object_name} ({c.change_event_id}): "
-                    f"weaker mechanism match ({c.confidence:.0%}) vs {top.object_kind}/{top.object_name}"
+                    f"ranked below {top.object_kind}/{top.object_name} ({top.change_event_id}) on mechanism "
+                    f"evidence; the ranking score is a heuristic order, not a probability"
                 )
 
             return Attribution(

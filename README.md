@@ -154,11 +154,12 @@ cd ../..
 
 ---
 
-### 3. Running the Platform (3 Modes)
+### 3. Running the Platform (4 Modes)
 
 #### Mode A — Single-Instance Dev Mode (SQLite, Zero Docker Required)
 ```powershell
 $env:DATABASE_URL = "sqlite:///./data/platform.db"
+$env:AUTH_DEMO_PASSWORD = "<choose one>"   # or set it in .env; required to log in
 .\.venv\Scripts\python -m uvicorn app.api.app:app --host 0.0.0.0 --port 8000
 ```
 Open **`http://localhost:8000`** (serves both the Svelte 5 Incident Commander UI and REST/SSE API).
@@ -181,35 +182,96 @@ Switch `telemetry` adapter live to `live` in the UI (`TopBar → Adapters`) or v
 
 ---
 
-### 4. Seeded Demo Operator Accounts, RBAC & Reset/Seed Workflow
+#### Mode D — Live Kolapata Pay mesh with real GitOps (the full end-to-end demo)
 
-Sign in at the UI Login Gate (or `POST /auth/login`). Demo password is read from `AUTH_DEMO_PASSWORD` (default: **`chabagan-2026`**):
+Kolapata Pay is our own 8-service stand-in for the brief's mesh (separate repo `rxxeron/kolapata-pay`, branch
+`feat/gitops-live-mesh`). It emits Istio-style metrics, logs and traces through the OTel Collector, and its mesh
+config lives in Git. Start, each in its own terminal, after Mode C's Docker stack:
 
-| Username | Role | Team | Approve | Execute | Verify | Close (Human-Only) | Kill Switch / Admin Reset | Swap Adapters / SLO |
-| --- | --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sre-oncall` | SRE on call | `TEAM-SRE` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `platform-engineer` | Platform engineer | `TEAM-PLATFORM` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `service-owner` | Service owner | `TEAM-PAYMENTS` | No | No | Yes | No | No (`403`) | No (`403`) |
-| `engineering-manager` | Engineering manager | `TEAM-ENG` | Yes | No | Yes | Yes | Yes | No (`403`) |
+```powershell
+# Terminal D: the 8 services (:9100-9107). Loads kolapata-pay/.env (database URLs) and a GitHub token for "Deploy Bad Pool"
+cd D:\kolapata-pay; Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }; $env:PYTHONPATH = "D:\kolapata-pay"; $env:GITHUB_TOKEN = (gh auth token); D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.launch_mesh
 
-**Clean Reset & Seed (`POST /admin/reset`):**
-- **From UI:** Click the Operator Avatar (top right) → **`Reset Demo State`** → confirm in the 2-step Safety Modal (wipes incidents, audit events, outbox, idempotency keys, and re-seeds clean baseline incidents).
-- **From CLI:**
-  ```powershell
-  Invoke-RestMethod -Method Post -Uri "http://localhost:8000/admin/reset?seed=true" -Headers @{"X-Actor-Role"="sre-oncall"; "X-Actor-Id"="demo-reset"}
-  ```
+# Terminal A: the GitOps sync controller (:9108), Argo CD-style; self-heal off so a bad deploy stays visible
+cd D:\kolapata-pay; $env:GITOPS_SELF_HEAL = "false"; D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.gitops_sync
+
+# Terminal B: CHA-BAGAN on :8000, live by default, watching the mesh every 30 s
+cd D:\MU_Hackathon; Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }; $env:GITHUB_TOKEN = (gh auth token); $env:MERGE_APPROVAL_CODE = "<choose one>"; $env:LIVE_WATCH_INTERVAL_SECONDS = "30"; $env:TELEMETRY_ADAPTER = "mesh"; $env:REMEDIATION_ADAPTER = "gitops"; $env:REASONING_ADAPTER = "llm"; .\.venv\Scripts\python -m uvicorn app.api.app:app --host 0.0.0.0 --port 8000
+```
+
+Flow: on `http://localhost:9100` click **Deploy Bad Pool** (opens and merges a PR that sets `maxConnections: 2`;
+waits for the repo's required checks) → the controller applies it → payments fail with `503 UO` → the watcher opens
+the incident → review the plan → **Approve** → **Execute** (opens a fix PR) → **Merge** with the approval code →
+the controller applies the fix → **Measure from telemetry** → **Close**.
 
 ---
 
-### 5. Bounded AI Approach (`gemma4:e4b`) & 5 Code-Enforced Guardrail Layers
+### 4. Demo Operator Accounts, Authentication & Reset/Seed Workflow
 
-AI reasoning (`OllamaLLMReasoningAdapter`, default local model **`gemma4:e4b`**, also supporting `gemma4:e2b`, `qwen2.5-coder:7b`, or `.env` OpenAI-compatible endpoints) is **load-bearing** for unstructured log synthesis, commit/diff intent analysis, trace-to-owner correlation, and calibrated incident narratives — while **never trusted with direct cluster mutation**:
+Sign in at the UI Login Gate (or `POST /auth/login`). The password is **whatever `AUTH_DEMO_PASSWORD` is set to**
+(put it in `.env`; see `.env.example`). If it is unset, the server generates a random one at start-up and nobody can
+log in, so set it. Tokens are signed with `AUTH_TOKEN_SECRET`; set the same value on every API instance so a token
+keeps working after HA failover.
 
-1. **Pre-LLM Input Guardrail:** Scans logs, commits, and annotations for indirect prompt injections (`prompt_injection_flagged`, Scenario Q) and isolates untrusted strings inside `<untrusted_telemetry>` delimiters.
-2. **Bounded Read-Only Tool Loop:** Enforces per-stage tool allowlists plus strict step, tool-call, token, and repeated-plan loop budgets (`BUDGET_EXCEEDED` on 5× loops, Scenario R).
-3. **Post-LLM Schema & Evidence-ID Validator:** Rejects malformed JSON and verifies every cited `metric`, `log`, `trace`, and `change_event` ID exists in retrieved telemetry — zero invented IDs accepted; abstains to `NEEDS_REVIEW` on blind spots (Scenario P).
-4. **Deterministic 8-Link Safety Gate Chain:** Enforces `human-recency (<30m)` (Scenario F), `EMERGENCY-` hold, GitOps `self-heal` conflict avoidance (`SELF_HEAL_CONFLICT`, Scenario G), sync windows, idempotency, blast radius, autonomy level (`L0`–`L3`), and human approval.
-5. **Global `L0` Kill Switch & R14 Calibration:** `POST /agent/kill-switch` drops autonomy to `L0` immediately; `GET /calibration` tracks precision, abstention rate, and reuses operator corrections (`operator_corrections`) on subsequent incidents.
+**The API fails closed.** Without a valid Bearer token a caller has no permissions. `X-Actor-Role` / `X-Actor-Id`
+headers are ignored unless `ALLOW_HEADER_AUTH=1` is set, which only the automated tests do.
+
+| Username | Role | Approve | Execute | Verify | Close (human only) | Kill switch / reset | Swap adapters / SLO |
+| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `sre-oncall` | SRE on call | Yes | Yes | Yes | Yes | Yes | Yes |
+| `platform-engineer` | Platform engineer | Yes | Yes | Yes | Yes | Yes | Yes |
+| `service-owner` | Service owner | No | No | Yes | No | No (`403`) | No (`403`) |
+| `engineering-manager` | Engineering manager | Yes | No | Yes | Yes | Yes | No (`403`) |
+
+Merging a GitOps fix PR from the UI also needs the approval code in `MERGE_APPROVAL_CODE` (server environment only;
+five wrong codes lock merging for that incident). Without it, merge on GitHub instead.
+
+**Reset & seed (`POST /admin/reset`):** from the UI, Settings → *Reset demo state*. From the CLI, log in first:
+
+```powershell
+$t = (Invoke-RestMethod -Method Post -Uri http://localhost:8000/auth/login -ContentType application/json -Body (@{username="sre-oncall";password=$env:AUTH_DEMO_PASSWORD} | ConvertTo-Json)).access_token
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/admin/reset?seed=true" -Headers @{Authorization="Bearer $t"}   # seed=false: start empty
+```
+
+---
+
+### 5. AI Approach: what the model decides, and what code decides
+
+**Model:** local Ollama `gemma4:e4b` by default (`REASONING_ADAPTER=llm`), or any OpenAI-compatible endpoint from
+`.env`. A team fine-tune, `chabagan-ops:4b` (Qwen3-4B QLoRA, `training/`), can be selected by configuration; its
+`<think>` block is shown as reasoning and only the JSON after it is validated. Rules (`reasoning: rules`) are the
+fallback and the comparison baseline.
+
+**What the model takes in:** the incident, the SLO evaluation, and the evidence bundle (metric series, proxy log
+lines, trace spans, and change events with commit message, author and timing), with untrusted text delimited.
+
+**What the model decides (load-bearing):**
+- **Which recovery action to take.** It returns a plan (rung, target, field, value, rationale). If the plan passes
+  every guardrail *and* sits inside the safety ladder that code computes for the incident (allowed rung, attributed
+  object, last known good value), the platform **adopts the model's choice and its rationale**. Otherwise it keeps
+  the rules' plan and shows the operator exactly why the model's proposal was refused.
+- **Whether the change was a mistake or a deliberate mitigation**, from the commit message, author and timing. A
+  "mitigation" reading forces human approval on every action.
+- **The operator narrative**: 2-4 sentences on what broke, which change, and the fix, plus what the evidence does
+  not show ("unknowns"). Shown on the Diagnose tab as *proposed*.
+
+**What code decides:** the SLO arithmetic and exclusions, failure classification by Envoy flag and reporter, the
+candidate ranking, severity, the safety gate chain, autonomy, and every state transition. No confidence percentage
+is shown: ranking is a heuristic order, not a probability.
+
+**Guardrails (code, outside the model):** input (prompt-injection patterns flagged as evidence, scenario Q); tool
+allowlist and schema; output (JSON schema, every cited evidence ID must exist); policy (the model cannot raise
+autonomy or skip approval); budget (steps, tool calls, tokens, actions per hour, repeated-plan loop, scenario R).
+
+**When the model is unavailable or wrong:** a circuit breaker falls back to rules, the input is preserved, and the
+incident goes to NEEDS_REVIEW with the failure visible. **Observed limitation:** on this laptop the model takes about
+20-25 s per analysis and, cold, can time out; the incident then proceeds on rules and the Agent log says so.
+
+**Read-only assistant ("Ask CHA-BAGAN")** answers questions from incidents, the live mesh, Git changes, the audit
+log and logs, with checked citations. It cannot act and is a convenience, not the AI integration above.
+
+**Measuring the model:** `training/eval_model.py` scores any model on held-out seeds (valid JSON, invented evidence,
+diagnosis and fix accuracy, blind-spot abstention, prompt-injection resistance) against the rules baseline.
 
 ---
 
@@ -238,5 +300,20 @@ AI reasoning (`OllamaLLMReasoningAdapter`, default local model **`gemma4:e4b`**,
 
 ### 7. Dependencies, Attribution & Honest Limitations
 
-- **Core Runtime Dependencies:** Python standard library (`app/core/`), FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2, `psycopg2-binary`, `httpx`, PyYAML, OpenTelemetry SDK/OTLP exporter, `prometheus-client`, Svelte 5, Vite, Tailwind CSS v4, PostgreSQL 16, Nginx 1.27, and the organizer's OTel/Prometheus/Loki/Tempo/Grafana OSS stack.
-- **Evidence Provenance (Section 14D) & Limitations:** Every output carries an explicit provenance badge (`measured` for real telemetry/SLO math, `implemented` for operator-confirmed records, `proposed` for model/rule hypotheses, and `simulated` for in-process mesh/Git PR remediation). Because no real Kubernetes/Istio/ArgoCD cluster is required, cluster mutations and Git PR merges execute against deterministic local state/PR artifacts rather than a live K8s API server, and local 4B/7B LLM latency depends on laptop GPU/CPU availability (gracefully falling back to deterministic rules / `NEEDS_REVIEW` on timeout).
+- **Runtime dependencies:** Python standard library (`app/core/`), FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2,
+  `psycopg2-binary`, `httpx`, PyYAML, OpenTelemetry SDK/OTLP exporter, `prometheus-client`; Svelte 5, Vite, Tailwind
+  CSS v4; PostgreSQL 16, Nginx 1.27, OTel Collector, Prometheus, Loki, Tempo, Grafana; Ollama with `gemma4:e4b`;
+  GitHub (pull requests, branch protection) for the GitOps path. Kolapata Pay uses Neon Postgres, CockroachDB and
+  Upstash Redis free tiers.
+- **Attribution:** the challenge statement, fixtures and acceptance cases are the organisers'. The team used AI coding
+  assistants (Google Antigravity and Anthropic Claude Code) during development; per the statement, that is not the
+  application's AI integration, which is described in section 5. All people, companies and records are fictional.
+- **Evidence labels (14D):** outputs carry `measured`, `implemented`, `proposed` or `simulated` badges.
+- **Limitations:**
+  - No real Kubernetes, Istio or Argo CD: Kolapata Pay enforces the connection pool in-process, and a small GitOps
+    controller stands in for Argo CD. The behaviour the brief asks to observe is the same.
+  - Recorded Part I scenarios (A-H) have no post-fix telemetry, so their recovery is operator-asserted and labelled;
+    every incident with counters (Part II, live mesh) must have recovery measured before closure.
+  - Scenario N's fixture has latency data for one route, so the blast radius names one route.
+  - The live demo needs network access (GitHub, the cloud databases); recorded scenarios A-R run offline.
+  - Model latency on a laptop is 20-25 s per analysis.

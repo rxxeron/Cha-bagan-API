@@ -81,7 +81,7 @@ def format_pir_markdown(
                     f"- **Target Object:** `{attr.object_kind}/{attr.object_name}`",
                     f"- **Field Change:** `{attr.field}` (`{attr.previous_value}` -> `{attr.current_value}`)",
                     f"- **Change Event:** `{attr.change_event or 'none'}`",
-                    f"- **Mechanism:** `{attr.mechanism}` (confidence `{attr.confidence:.2f}`)",
+                    f"- **Mechanism:** `{attr.mechanism}` ({len(attr.evidence)} linked evidence items)",
                     f"- **Evidence IDs:** {', '.join(f'`{e.id}`' for e in attr.evidence) or 'none'}",
                 ]
             )

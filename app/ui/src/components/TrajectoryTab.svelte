@@ -209,13 +209,19 @@
               {/if}
             </div>
           {/if}
-          {#if step.reasoning_summary || step.model_output}
+          {#if step.reasoning_summary || step.model_thinking || step.model_output}
             <div class="mt-2 space-y-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-2.5">
               {#if step.reasoning_summary}
                 <div>
                   <div class="mb-1 text-[11px] font-medium text-amber-200">Model reasoning ({step.model ?? 'LLM'})</div>
                   <p class="text-xs leading-relaxed text-stone-200">{step.reasoning_summary}</p>
                 </div>
+              {/if}
+              {#if step.model_thinking && step.model_thinking !== step.reasoning_summary}
+                <details>
+                  <summary class="cursor-pointer text-[11px] font-medium text-amber-200">Model's thinking (its own reasoning before answering)</summary>
+                  <p class="mt-1 max-h-64 overflow-auto text-[11px] leading-relaxed whitespace-pre-wrap text-stone-300">{step.model_thinking}</p>
+                </details>
               {/if}
               {#if step.model_output}
                 <details>

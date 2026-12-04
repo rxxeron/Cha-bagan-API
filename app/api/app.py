@@ -302,19 +302,35 @@ def _holders_of(permission: str) -> str:
     return ", ".join(holders)
 
 
+ANONYMOUS_ROLE = "anonymous"  # no permissions at all
+
+
+def _header_auth_enabled() -> bool:
+    """Trust X-Actor-Role / X-Actor-Id headers only when explicitly enabled (tests, local scripts)."""
+    return os.environ.get("ALLOW_HEADER_AUTH", "").strip().lower() in ("1", "true", "yes")
+
+
 def resolve_actor(
     request: Request,
     body_actor: Optional[str] = None,
     body_role: Optional[str] = None,
 ) -> Tuple[str, str, bool]:
-    """Return (actor_id, role, is_human) from Bearer token, or X-Actor-Role/X-Actor-Id headers."""
+    """Return (actor_id, role, is_human).
+
+    Fail closed: identity comes from a signed Bearer token issued by /auth/login. Without one the caller
+    is anonymous and holds no permissions. Self-declared X-Actor-Role / X-Actor-Id headers are honoured
+    only when ALLOW_HEADER_AUTH is set (automated tests and local drill scripts), never by default.
+    """
     bearer = _extract_bearer_token(request)
     if bearer:
         revoked: Set[str] = getattr(request.app.state, "revoked_tokens", set())
         claims = _verify_bearer_token(bearer, revoked)
-        role = str(claims.get("role", "sre-oncall")).lower()
+        role = str(claims.get("role", ANONYMOUS_ROLE)).lower()
         actor = str(claims.get("actor_id", claims.get("sub", role)))
         return actor, role, role in HUMAN_ROLES
+
+    if not _header_auth_enabled():
+        return ANONYMOUS_ROLE, ANONYMOUS_ROLE, False
 
     header_role = (request.headers.get("X-Actor-Role") or "").strip().lower()
     header_actor = (request.headers.get("X-Actor-Id") or "").strip()
@@ -1038,7 +1054,7 @@ def _build_pir(inc: Incident) -> Dict[str, Any]:
         "",
         "## Root Cause Attribution",
         f"- **Attributed Cause**: {cause_summary}",
-        f"- **Confidence**: `{attr.confidence:.2f}`" if attr else "- **Confidence**: `0.00`",
+        (f"- **Evidence**: {len(attr.evidence)} linked items (no probability is claimed)" if attr else "- **Evidence**: none"),
         f"- **Change Event**: `{attr.change_event or 'None'}`" if attr else "- **Change Event**: `None`",
         "",
         "## Ruled-Out Hypotheses",
@@ -2134,6 +2150,23 @@ def create_app(
                 ErrorCode.VALIDATION_ERROR,
                 "Provide both cause_removed and symptom_resolved, or set auto=true.",
             )
+        # A human cannot declare recovery while telemetry exists to measure it: the platform must
+        # observe the indicator recover. Manual verification remains only where no post-change
+        # telemetry exists (recorded Part I scenarios), and is labelled as operator-asserted.
+        metrics_port = _get_metrics_port(container)
+        has_counters = False
+        try:
+            has_counters = bool(metrics_port is not None and metrics_port.get_counter_series())
+        except Exception:
+            has_counters = False
+        if body.symptom_resolved and has_counters:
+            raise DomainError(
+                ErrorCode.CLOSURE_WITHOUT_VERIFICATION,
+                "Recovery must be measured, not declared: telemetry is available for this incident.",
+                detail="Use 'Measure from telemetry' (POST /incidents/{id}/verification with auto=true).",
+            )
+        if body.symptom_resolved and not has_counters:
+            body.notes = (body.notes + " " if body.notes else "") + "[operator-asserted: no post-change telemetry in this recorded scenario]"
         result = pipeline.record_verification(
             incident_id=incident_id,
             actor=actor,
@@ -3033,7 +3066,8 @@ def create_app(
         """Read-only Q&A over the platform's data, with cited sources. It cannot take actions."""
         from app.adapters.assistant import build_assistant
 
-        resolve_actor(request)
+        _actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
         question = str((body or {}).get("question", "")).strip()
         if not question or len(question) > 1000:
             raise DomainError(ErrorCode.VALIDATION_ERROR, "Ask a question of 1 to 1000 characters.")

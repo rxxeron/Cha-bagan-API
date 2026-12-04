@@ -318,6 +318,7 @@ export interface TrajectoryStep {
   duration_ms?: number;
   fault_code?: string | null;
   reasoning_summary?: string | null;
+  model_thinking?: string | null;
   model_output?: string | null;
 }
 
@@ -357,7 +358,24 @@ export interface BlastRadius {
   summary?: string;
 }
 
+export interface AiAssessment {
+  model: string;
+  narrative: string;
+  unknowns: string[];
+  change_intent: 'mistake' | 'mitigation' | 'unclear' | string;
+  decision?: {
+    status: 'adopted' | 'kept_rules' | string;
+    reasons: string[];
+    model_ladder_level?: string;
+    model_target?: string;
+    model_field?: string;
+    model_to_value?: string;
+    rationale?: string;
+  } | null;
+}
+
 export interface IncidentDetail {
+  ai?: AiAssessment | null;
   id: string;
   scenario_id?: string;
   dataset?: string;

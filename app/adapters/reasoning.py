@@ -17,6 +17,7 @@ Provides three interchangeable adapters (Section 19 / R15 / R16):
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -127,6 +128,27 @@ def _select_primary_change(
         return None
     scored.sort(key=lambda pair: (pair[0], pair[1].timestamp), reverse=True)
     return scored[0][1] if scored[0][0] > 0 else None
+
+
+
+_THINK_RE = re.compile(r"<think>(.*?)(?:</think>|$)", re.DOTALL | re.IGNORECASE)
+_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def split_model_output(text: str) -> Tuple[str, str]:
+    """Separate a reasoning model's <think>...</think> block from its answer.
+
+    Fine-tuned reasoning models (e.g. Qwen3) write their thinking before the JSON. The thinking is
+    kept for display only; the guardrails validate the answer that follows it. Markdown code fences
+    around the answer are removed. Returns (thinking, answer).
+    """
+    raw = text or ""
+    thinking = "\n".join(m.strip() for m in _THINK_RE.findall(raw)).strip()
+    answer = _THINK_RE.sub("", raw).strip()
+    fenced = _FENCE_RE.match(answer)
+    if fenced:
+        answer = fenced.group(1).strip()
+    return thinking, answer
 
 
 class DeterministicRulesReasoningAdapter:
@@ -616,6 +638,7 @@ class OllamaLLMReasoningAdapter:
 
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         total_tokens = prompt_tokens + completion_tokens
+        model_thinking, raw_text = split_model_output(raw_text)
         # Preserve malformed outputs with error=None when raw_text was returned so R16 core guardrails validate them!
         parsed: Optional[Dict[str, Any]] = None
         try:
@@ -631,6 +654,8 @@ class OllamaLLMReasoningAdapter:
                 if isinstance(parsed.get(key), str) and parsed[key].strip():
                     rationale = parsed[key].strip()
                     break
+        if not rationale and model_thinking:
+            rationale = model_thinking
         telemetry_meta = {
             "provider": self.provider,
             "model": self.model,
@@ -641,6 +666,7 @@ class OllamaLLMReasoningAdapter:
             # The model's answer is untrusted data: stored for audit and shown to operators,
             # never acted on until the output, tool, policy and budget guardrails accept it.
             "reasoning_summary": rationale[:1000],
+            "model_thinking": model_thinking[:3000],
             "model_output": raw_text[:4000],
         }
         self.last_call_telemetry = telemetry_meta
@@ -725,6 +751,7 @@ class OllamaLLMReasoningAdapter:
 
         try:
             text, p_tok, c_tok = self._executor.call(_invoke)
+            _thinking, text = split_model_output(text)
             return {"text": text, "tokens": p_tok + c_tok, "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1), "error": None, "model": self.model}
         except Exception as exc:  # noqa: BLE001
             return {"text": "", "tokens": 0, "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1), "error": f"{type(exc).__name__}: {exc}", "model": self.model}
@@ -757,7 +784,12 @@ class OllamaLLMReasoningAdapter:
             '{"incident_id": str, "ladder_level": "roll_back"|"quarantine"|"fall_back"|"circuit_break"|"refresh"|"retry_with_backoff"|"escalate", '
             '"action": "open_revert_pr"|"apply_simulated_action"|"ask_operator", '
             '"target": str, "field": str, "to_value": str, "evidence": [str], '
-            '"idempotency_key": str, "rationale": str}.\n'
+            '"idempotency_key": str, "rationale": str, '
+            '"narrative": str, "unknowns": [str], "change_intent": "mistake"|"mitigation"|"unclear"}.\n'
+            "`narrative`: 2-4 plain sentences an on-call engineer can act on at 02:00: what broke, which change caused "
+            "it, and the fix. `unknowns`: what the evidence does not show. `change_intent`: read the commit message, "
+            "author and timing and judge whether the change was a mistake or a deliberate mitigation; say unclear if "
+            "unsure. Do not state any confidence percentage.\n"
             "CRITICAL: Every ID in `evidence` MUST be copied verbatim from `available_evidence_ids` (non-empty list). "
             "Never include `autonomy_level`.\n"
             f"INPUT:{self._summarize_bundle(incident, evidence_bundle)}"

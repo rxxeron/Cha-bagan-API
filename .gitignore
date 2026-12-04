@@ -12,3 +12,9 @@ tsdb-*/
 diagrams/node_modules/
 .DS_Store
 .env
+
+# Model training (training/): generated datasets, weights and caches stay local
+training/data/
+training/output/
+training/reports/*.json
+unsloth_compiled_cache/

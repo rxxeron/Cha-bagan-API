@@ -175,6 +175,9 @@ def _ollama_gemma4_available() -> bool:
 
 
 def test_live_ollama_gemma4_reasoning_on_scenario_a(tmp_path: Path) -> None:
+    # Opt-in: a live model can be installed but busy or cold, which would make the suite flaky.
+    if os.environ.get("RUN_LIVE_LLM_TESTS") != "1":
+        pytest.skip("Live-model test is opt-in: set RUN_LIVE_LLM_TESTS=1 with a warm Ollama")
     if not _ollama_gemma4_available():
         pytest.skip("Local Ollama with gemma4:e4b is not reachable")
 

@@ -447,6 +447,7 @@ function normalizeTrajectory(raw: unknown): TrajectoryStep[] {
       })),
       model: modelName ? String(modelName) : null,
       reasoning_summary: meta.reasoning_summary ? String(meta.reasoning_summary) : null,
+      model_thinking: meta.model_thinking ? String(meta.model_thinking) : null,
       model_output: meta.model_output ? String(meta.model_output) : null,
       prompt_tokens: promptTok,
       completion_tokens: compTok,
@@ -505,6 +506,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     slo: normalizeSloSummary(raw.slo_evaluation ?? raw.slo ?? raw.indicator ?? raw.burn_rate_result ?? raw.observation),
     blast_radius: (raw.blast_radius as IncidentDetail['blast_radius']) || null,
     attribution: normalizeAttribution(raw.attribution),
+    ai: ((raw.metadata as Record<string, unknown> | undefined)?.ai as IncidentDetail['ai']) ?? null,
     plan: primaryPlan,
     plans: plansRaw.map((p) => normalizePlan(p)).filter(Boolean) as RecoveryPlan[],
     verification:

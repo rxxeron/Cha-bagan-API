@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field as dc_field, replace as dc_replace
 from datetime import timedelta
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import time
 import uuid
 
@@ -145,6 +145,55 @@ class PipelineContext:
 # ---------------------------------------------------------------------------
 # 8-Stage Pipes & Filters Orchestrator + Driving Command Port Implementation
 # ---------------------------------------------------------------------------
+
+
+def reconcile_model_plan(
+    model: Optional[Dict[str, Any]],
+    actions: List[Any],
+    attribution: Optional[Any],
+) -> Tuple[List[Any], Optional[Dict[str, Any]]]:
+    """Let a guardrail-approved model plan choose among the safe recovery-ladder actions.
+
+    The model decides which rung to take, and its rationale becomes the plan's rationale, but only
+    inside the safety envelope computed by code: the rung must be one the ladder allows for this
+    incident, the target must be the attributed object, and a config value must equal the last known
+    good value. Anything else keeps the rules' plan and records the disagreement for the operator.
+    """
+    if not model:
+        return actions, None
+    level = str(model.get("ladder_level", "")).strip()
+    target = str(model.get("target", "")).strip()
+    field = str(model.get("field", "")).strip()
+    to_value = str(model.get("to_value", "")).strip()
+    expected_target = (
+        f"{attribution.object_kind}/{attribution.object_name}"
+        if attribution is not None and getattr(attribution, "object_name", "") and not getattr(attribution, "abstained", False)
+        else ""
+    )
+    match = next((a for a in actions if a.ladder_level.value == level), None)
+    reasons: List[str] = []
+    if match is None:
+        reasons.append(f"rung '{level or 'none'}' is not one the safety ladder allows for this incident")
+    if expected_target and target and target != expected_target and target != (match.target if match else ""):
+        reasons.append(f"target '{target}' is not the attributed object '{expected_target}'")
+    if match is not None:
+        want_field = str(match.parameters.get("field", ""))
+        want_value = str(match.parameters.get("to_value", ""))
+        if want_field and field and field != want_field:
+            reasons.append(f"field '{field}' differs from the attributed field '{want_field}'")
+        if want_value and to_value and to_value != want_value:
+            reasons.append(f"value '{to_value}' is not the last known good value '{want_value}'")
+    decision = {
+        "model_ladder_level": level,
+        "model_target": target,
+        "model_field": field,
+        "model_to_value": to_value,
+        "rationale": str(model.get("rationale", ""))[:1000],
+    }
+    if reasons or match is None:
+        return actions, {**decision, "status": "kept_rules", "reasons": reasons}
+    ordered = [match] + [a for a in actions if a is not match]
+    return ordered, {**decision, "status": "adopted", "reasons": []}
 
 
 class IncidentPipeline(IncidentCommandPort):
@@ -628,6 +677,8 @@ class IncidentPipeline(IncidentCommandPort):
         if inc.status == IncidentStatus.NEEDS_REVIEW:
             return
 
+        model_plan: Optional[Dict[str, Any]] = None
+        model_name = ""
         # If reasoning adapter is non-rules (e.g., llm or fault), validate its output through R16 guardrails
         if self._reasoning.adapter_name != "rules":
             bundle = {
@@ -725,9 +776,41 @@ class IncidentPipeline(IncidentCommandPort):
                             f"Escalated with trajectory after {v.layer} guardrail breach: {v.reason}",
                         )
                     return
+            model_plan = parsed if isinstance(parsed, dict) else None
+            model_name = f"{resp.provider}:{resp.model}" if getattr(resp, "model", None) else self._reasoning.adapter_name
 
-        # Deterministic recovery ladder plan proposal
+        # Safety envelope: the recovery ladder computed by code. The model chooses inside it.
         actions = propose_ladder_actions(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
+        actions, ai_decision = reconcile_model_plan(model_plan, actions, inc.attribution)
+        if model_plan is not None:
+            unknowns = model_plan.get("unknowns")
+            intent = str(model_plan.get("change_intent", "")).strip().lower()
+            inc.metadata["ai"] = {
+                "model": model_name,
+                "narrative": str(model_plan.get("narrative") or model_plan.get("rationale") or "")[:1500],
+                "unknowns": [str(u)[:300] for u in unknowns][:6] if isinstance(unknowns, list) else [],
+                "change_intent": intent if intent in ("mistake", "mitigation", "unclear") else "unclear",
+                "decision": ai_decision,
+                "provenance": "proposed",
+            }
+            adopted = bool(ai_decision and ai_decision["status"] == "adopted")
+            self._add_trajectory(
+                inc,
+                stage="Decide",
+                actor=model_name,
+                action="choose_recovery_action",
+                input_summary=f"model rung={ai_decision.get('model_ladder_level') if ai_decision else ''}, "
+                f"safe rungs={[a.ladder_level.value for a in actions]}",
+                output_summary=(
+                    f"ADOPTED model choice '{ai_decision['model_ladder_level']}' within the safety ladder"
+                    if adopted
+                    else "KEPT rules plan; model disagreed: " + "; ".join((ai_decision or {}).get("reasons", []))
+                ),
+            )
+            if intent == "mitigation":
+                # The model read the change as a deliberate mitigation: never auto-act, ask a human.
+                for a in actions:
+                    a.requires_approval = True
         action_dicts = [
             {
                 "id": a.id,
@@ -749,7 +832,12 @@ class IncidentPipeline(IncidentCommandPort):
             incident_id=inc.id,
             actor=ctx.actor,
             actions=action_dicts,
-            rationale=f"Ordered recovery ladder plan for {inc.attribution.mechanism if inc.attribution else 'incident'}",
+            rationale=(
+                f"{model_name}: {ai_decision['rationale']}"
+                if ai_decision and ai_decision["status"] == "adopted" and ai_decision.get("rationale")
+                else f"Ordered recovery ladder plan for {inc.attribution.mechanism if inc.attribution else 'incident'}"
+                + (" (model proposal kept for review)" if ai_decision and ai_decision["status"] != "adopted" else "")
+            ),
             changes=ctx.changes,
             controllers=ctx.controllers,
             sync_windows=ctx.sync_windows,

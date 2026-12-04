@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Automated R17 HA Failover & Idempotency Chaos Verification Script.
     Boots Postgres 16 + Nginx LB (:8080) + API-1 (:8001) + API-2 (:8002) + worker,
@@ -41,10 +41,14 @@ function Wait-HttpOk {
     return $false
 }
 
-$headers = @{
-    "X-Actor-Role" = "sre-oncall"
-    "X-Actor-Id"   = "chaos-verifier"
-    "Content-Type" = "application/json"
+# Authenticate like a real operator: the API ignores self-declared role headers unless
+# ALLOW_HEADER_AUTH is set. Uses AUTH_DEMO_PASSWORD from the environment (.env).
+$headers = @{ "Content-Type" = "application/json" }
+function Connect-Operator {
+    if (-not $env:AUTH_DEMO_PASSWORD) { throw "AUTH_DEMO_PASSWORD is not set; load .env first." }
+    $loginBody = @{ username = "sre-oncall"; password = $env:AUTH_DEMO_PASSWORD } | ConvertTo-Json
+    $login = Invoke-RestMethod -Method Post -Uri "$LbUrl/auth/login" -Body $loginBody -ContentType "application/json"
+    $script:headers["Authorization"] = "Bearer $($login.access_token)"
 }
 
 try {
@@ -61,6 +65,8 @@ try {
         }
         Write-Host "  OK: $url" -ForegroundColor Green
     }
+    Connect-Operator
+    Write-Host "  Logged in through $LbUrl as sre-oncall (signed token)" -ForegroundColor Green
 
     Write-Host "=== [3/7] Triggering Scenario A via Nginx LB ($LbUrl) ===" -ForegroundColor Cyan
     $runResp = Invoke-RestMethod -Method Post -Uri "$LbUrl/scenarios/A/run?dataset=corrected" -Headers $headers

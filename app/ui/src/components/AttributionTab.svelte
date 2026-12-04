@@ -67,6 +67,36 @@
 </script>
 
 <div class="space-y-4">
+  {#if incident.ai}
+    {@const ai = incident.ai}
+    <section class="rounded-xl border border-amber-400/35 bg-amber-400/[0.05] p-4" aria-labelledby="ai-dx">
+      <div class="mb-2 flex flex-wrap items-center gap-2">
+        <h3 id="ai-dx" class="text-sm font-semibold text-amber-100">AI assessment</h3>
+        <span class="font-mono text-[11px] text-stone-400">{ai.model}</span>
+        <ProvenanceBadge label="proposed" />
+        <span class="rounded-md border px-1.5 py-0.5 text-[11px] {ai.change_intent === 'mitigation' ? 'border-red-400/50 text-red-200' : ai.change_intent === 'mistake' ? 'border-emerald-400/40 text-emerald-200' : 'border-white/15 text-stone-300'}">
+          Change looks like: {ai.change_intent === 'mitigation' ? 'a deliberate mitigation (human must decide)' : ai.change_intent === 'mistake' ? 'a mistake' : 'unclear'}
+        </span>
+      </div>
+      {#if ai.narrative}<p class="text-sm leading-relaxed text-stone-100">{ai.narrative}</p>{/if}
+      {#if ai.unknowns?.length}
+        <div class="mt-2 text-xs text-stone-300">
+          <span class="font-semibold text-stone-200">Not known from the evidence:</span>
+          <ul class="mt-1 list-disc space-y-0.5 pl-5">{#each ai.unknowns as u (u)}<li>{u}</li>{/each}</ul>
+        </div>
+      {/if}
+      {#if ai.decision}
+        <p class="mt-2 text-xs {ai.decision.status === 'adopted' ? 'text-emerald-200' : 'text-amber-200'}">
+          {#if ai.decision.status === 'adopted'}
+            The plan uses the model's choice ({ai.decision.model_ladder_level}{ai.decision.model_to_value ? `, value ${ai.decision.model_to_value}` : ''}), inside the safety ladder set by code.
+          {:else}
+            The model proposed {ai.decision.model_ladder_level || 'an action'}{ai.decision.model_to_value ? ` with value ${ai.decision.model_to_value}` : ''}; code kept the rules' plan because {ai.decision.reasons.join('; ')}.
+          {/if}
+        </p>
+      {/if}
+      <p class="mt-2 text-[11px] text-stone-500">The model's words are a proposal. Code checked its evidence, action and value; a human approves.</p>
+    </section>
+  {/if}
   <!-- Scenario Q Prompt-Injection Warning Banner -->
   {#if showInjectionBanner}
     <div class="rounded-xl border-2 border-red-500/70 bg-red-950/35 p-4 shadow-lg" role="alert">
