@@ -384,8 +384,26 @@ export interface AiAssessment {
   } | null;
 }
 
+export interface PlanOption {
+  ladder_level: string;
+  action: string;
+  target: string;
+  field: string;
+  to_value: string;
+  extra_fields: number;
+  summary: string;
+  chosen: boolean;
+}
+
+export interface PlanOptions {
+  chosen_by: string;
+  why: string;
+  options: PlanOption[];
+}
+
 export interface IncidentDetail {
   ai?: AiAssessment | null;
+  plan_options?: PlanOptions | null;
   has_counter_telemetry?: boolean;
   id: string;
   scenario_id?: string;

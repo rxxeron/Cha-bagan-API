@@ -111,14 +111,56 @@ FAULTS: Dict[str, Dict[str, Any]] = {
              "message": "hotfix: cap ledger maxConnections {old} -> {new}"},
     "outlier": {"key": "consecutive5xxErrors:", "value": 1, "branch": "eject-faster",
                 "message": "tune: eject ledger hosts on the first 5xx (consecutive5xxErrors {old} -> {new})"},
+    "canary": {"branch": "promote-canary", "build": "v2.15.0-rc1", "weight": 40,
+               "message": "release: promote ledger canary {build} to {new}% of traffic (was {old}%)"},
 }
+
+CANARY_HOST = os.environ.get("GITOPS_CANARY_HOST_PREFIX", "ledger-canary")
+CANARY_ROUTE = os.environ.get("GITOPS_CANARY_ROUTE", "ledger-routing")
+BUILD_LABEL = os.environ.get("GITOPS_CANARY_BUILD_LABEL", "canary-build")
+
+
+def promote_canary(text: str, build: str, weight: int) -> Tuple[str, str]:
+    """Shift `weight`% of the route to the canary host and label the route with the canary build.
+
+    Returns (patched_text, old_canary_weight). Keeps every other line as it was.
+    """
+    lines = text.split("\n")
+    # Find the VirtualService document by name.
+    start = next((i for i, l in enumerate(lines) if l.strip() == f"name: {CANARY_ROUTE}"), None)
+    if start is None:
+        raise RuntimeError(f"VirtualService {CANARY_ROUTE} not found in {PATH}")
+    end = next((i for i in range(start, len(lines)) if lines[i].strip() == "---"), len(lines))
+    weights = [i for i in range(start, end) if lines[i].lstrip().startswith("weight:")]
+    hosts = [i for i in range(start, end) if lines[i].lstrip().startswith("host:")]
+    canary_host = next((i for i in hosts if CANARY_HOST in lines[i]), None)
+    if canary_host is None or len(weights) < 2:
+        raise RuntimeError("canary route with two weighted destinations not found")
+    canary_w = next(i for i in weights if i > canary_host)
+    stable_w = max(i for i in weights if i < canary_host)
+    old = lines[canary_w].split(":", 1)[1].strip()
+    total = int(old) + int(lines[stable_w].split(":", 1)[1].strip())
+    for idx, value in ((canary_w, weight), (stable_w, total - weight)):
+        prefix = lines[idx][: lines[idx].index("weight:")]
+        lines[idx] = f"{prefix}weight: {value}"
+    # Label the route with the build it now sends traffic to.
+    label_line = next((i for i in range(start, end) if lines[i].strip().startswith(f"{BUILD_LABEL}:")), None)
+    if label_line is not None:
+        prefix = lines[label_line][: lines[label_line].index(BUILD_LABEL)]
+        lines[label_line] = f"{prefix}{BUILD_LABEL}: {build}"
+    else:
+        indent = lines[start][: len(lines[start]) - len(lines[start].lstrip())]
+        lines[start + 1:start + 1] = [f"{indent}labels:", f"{indent}  {BUILD_LABEL}: {build}"]
+    return "\n".join(lines), old
 
 
 async def run_bad_deploy(new_value: int = 2, fault: str = "pool") -> None:
     """Open a PR with a bad mesh change, wait for required checks, merge it."""
     spec = FAULTS[fault]
-    key = spec["key"]
-    if fault != "pool":
+    key = spec.get("key", "")
+    if fault == "canary":
+        new_value = int(spec["weight"])
+    elif fault != "pool":
         new_value = int(spec["value"])
     STATE.__init__()
     STATE.active = True
@@ -130,19 +172,22 @@ async def run_bad_deploy(new_value: int = 2, fault: str = "pool") -> None:
             f.raise_for_status()
             body = f.json()
             text = base64.b64decode(body["content"]).decode("utf-8")
-            found = _find_pool_value(text, key)
-            if found is None:
-                raise RuntimeError(f"{key.rstrip(':')} not found in {PATH}")
-            old_value = found[1]
-            if old_value == str(new_value):
-                STATE.step(f"{PATH} already has {key} {new_value}; nothing to deploy")
+            if fault == "canary":
+                patched, old_value = promote_canary(text, spec["build"], new_value)
+            else:
+                found = _find_pool_value(text, key)
+                if found is None:
+                    raise RuntimeError(f"{key.rstrip(':')} not found in {PATH}")
+                old_value = found[1]
+                patched = _set_pool_value(text, new_value, key)
+            if patched == text:
+                STATE.step(f"{PATH} already has this change; nothing to deploy")
                 return
-            patched = _set_pool_value(text, new_value, key)
 
             ref = await gh.get(f"/repos/{REPO}/git/ref/heads/{BASE}")
             ref.raise_for_status()
             (await gh.post(f"/repos/{REPO}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": ref.json()["object"]["sha"]})).raise_for_status()
-            message = spec["message"].format(old=old_value, new=new_value)
+            message = spec["message"].format(old=old_value, new=new_value, build=spec.get("build", ""))
             (
                 await gh.put(
                     f"/repos/{REPO}/contents/{PATH}",

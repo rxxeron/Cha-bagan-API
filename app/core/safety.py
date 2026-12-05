@@ -239,6 +239,126 @@ def compute_plan_hash(actions: Sequence[RecoveryAction]) -> str:
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
+def _escalate_option(incident: Incident, attribution: Attribution, ev_ids: List[str], why: str) -> RecoveryAction:
+    return RecoveryAction(
+        id="ACT-ESC",
+        ladder_level=RecoveryLadderLevel.ESCALATE,
+        action="escalate_to_owner",
+        target=f"{attribution.object_kind}/{attribution.object_name}",
+        idempotency_key=f"escalate-{incident.id}",
+        idempotency_class=IdempotencyClass.IDEMPOTENT,
+        parameters={"reason": why, "option_summary": why},
+        requires_approval=False,
+        evidence_ids=ev_ids,
+    )
+
+
+def propose_ladder_options(
+    incident: Incident,
+    attribution: Optional[Attribution],
+    slo_eval: Optional[SloEvaluation],
+    agent_config: AgentConfig,
+) -> List[RecoveryAction]:
+    """Every fix the safety envelope allows for this incident, safest first.
+
+    The AI chooses ONE of these; the others are shown to the operator as the alternatives it
+    considered. Where the ladder has only one sensible rung this is the same as
+    propose_ladder_actions.
+    """
+    base = propose_ladder_actions(incident, attribution, slo_eval, agent_config)
+    if attribution is None or attribution.abstained:
+        return base
+    ev_ids = [e.id for e in attribution.evidence]
+    mech = attribution.mechanism
+
+    if mech in ("mesh_connection_pool_overflow", "mesh_http2_active_overflow", "mesh_no_healthy_upstream") and base:
+        revert = base[0]
+        revert.parameters.setdefault(
+            "option_summary",
+            f"Revert {attribution.field} to its last known good value {attribution.previous_value!r} through a "
+            "Git PR: removes the cause, reviewed and reversible.",
+        )
+        return [
+            revert,
+            _escalate_option(
+                incident, attribution, ev_ids,
+                "Change nothing and hand it to the owning team: right if the commit was a deliberate mitigation "
+                "or the last known good value is no longer safe.",
+            ),
+        ]
+
+    if mech == "canary_failure" and attribution.object_kind == "VirtualService" and attribution.field.endswith("weight"):
+        target = f"{attribution.object_kind}/{attribution.object_name}"
+        same_commit = [c for c in attribution.candidates if c.change_event_id == attribution.change_event]
+        stable = next(
+            (c for c in same_commit if c.field.endswith("weight") and c.field != attribution.field), None
+        )
+        shift_patches = []
+        if stable is not None:
+            try:
+                total = int(float(stable.current_value)) + int(float(attribution.current_value))
+                shift_patches.append({"field": stable.field, "to_value": str(total)})
+            except ValueError:
+                pass
+        shift = RecoveryAction(
+            id="ACT-1",
+            ladder_level=RecoveryLadderLevel.CIRCUIT_BREAK,
+            action="shift_traffic_off_canary",
+            target=target,
+            idempotency_key=f"shift-{attribution.object_name}-{attribution.change_event or 'cfg'}",
+            idempotency_class=IdempotencyClass.IDEMPOTENT,
+            parameters={
+                "field": attribution.field,
+                "from_value": attribution.current_value,
+                "to_value": "0",
+                "patches": shift_patches,
+                "commit_sha": attribution.change_event,
+                "option_summary": "Send 0% of traffic to the canary through a Git PR: stops the errors at once and "
+                "keeps the canary build deployed so its owners can debug it.",
+            },
+            requires_approval=agent_config.effective_autonomy("circuit_break_single_route").rank < AutonomyLevel.L3.rank,
+            compensation_action="restore_canary_weight",
+            evidence_ids=ev_ids,
+        )
+        revert_patches = [
+            {"field": c.field, "to_value": c.previous_value}
+            for c in same_commit
+            if c.field != attribution.field and c.previous_value
+        ]
+        revert = RecoveryAction(
+            id="ACT-2",
+            ladder_level=RecoveryLadderLevel.ROLL_BACK,
+            action="open_revert_pr",
+            target=target,
+            idempotency_key=f"revert-{attribution.object_name}-{attribution.change_event or 'cfg'}",
+            idempotency_class=IdempotencyClass.IDEMPOTENT,
+            parameters={
+                "field": attribution.field,
+                "from_value": attribution.current_value,
+                "to_value": attribution.previous_value,
+                "patches": revert_patches,
+                "commit_sha": attribution.change_event,
+                "option_summary": f"Revert the whole release commit {attribution.change_event}: canary back to "
+                f"{attribution.previous_value}% and the previous build. Removes the release, but the canary still "
+                "takes some traffic.",
+            },
+            requires_approval=agent_config.effective_autonomy("open_revert_pr").rank < AutonomyLevel.L3.rank,
+            compensation_action="close_revert_pr",
+            evidence_ids=ev_ids,
+        )
+        return [
+            shift,
+            revert,
+            _escalate_option(
+                incident, attribution, ev_ids,
+                "Change nothing and page the release owner: right if the canary errors are expected or the release "
+                "must not be touched.",
+            ),
+        ]
+
+    return base
+
+
 def propose_ladder_actions(
     incident: Incident,
     attribution: Optional[Attribution],

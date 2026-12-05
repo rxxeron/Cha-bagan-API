@@ -359,6 +359,20 @@ class DeterministicRulesReasoningAdapter:
                 "idempotency_key": f"quarantine-{attr.object_name}-{incident.id}",
                 "rationale": "Isolate unhealthy replica without disturbing healthy pods.",
             }
+        elif attr.mechanism == "canary_failure" and attr.object_kind == "VirtualService":
+            target = f"{attr.object_kind}/{attr.object_name}"
+            parsed = {
+                "incident_id": incident.id,
+                "ladder_level": "circuit_break",
+                "action": "shift_traffic_off_canary",
+                "target": target,
+                "field": attr.field,
+                "to_value": "0",
+                "evidence": ev_ids,
+                "idempotency_key": f"shift-{attr.object_name}-{attr.change_event or 'cfg'}",
+                "rationale": "Only the canary fails: send it 0% of traffic first (fast, keeps the build for debugging) "
+                "rather than reverting the whole release.",
+            }
         elif attr.mechanism == "external_dependency_failure":
             parsed = {
                 "incident_id": incident.id,
@@ -640,6 +654,8 @@ class OllamaLLMReasoningAdapter:
             payload["allowed_plans"] = allowed[:7]
             payload["output_rules"] = [
                 "ladder_level, target, field and to_value must be copied from ONE entry of allowed_plans",
+                "when several allowed_plans exist, read each one's when_to_choose and pick the one that fits the "
+                "evidence best; say in rationale why you chose it over the others",
                 "evidence must be a non-empty list of IDs copied from available_evidence_ids",
                 "narrative must be 2-4 sentences: what broke, which change caused it, the fix",
             ]

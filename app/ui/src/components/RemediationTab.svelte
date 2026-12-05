@@ -18,6 +18,7 @@
   import ProvenanceBadge from './ProvenanceBadge.svelte';
   import GitOpsPanel from './GitOpsPanel.svelte';
   import AgentWorkFeed from './AgentWorkFeed.svelte';
+  import PlanOptionsCard from './PlanOptionsCard.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -211,6 +212,10 @@
         </button>
       {/each}
     </div>
+
+    {#if incident.plan_options && incident.plan_options.options.length > 1}
+      <PlanOptionsCard options={incident.plan_options} />
+    {/if}
 
     {#if plan && plan.actions.length > 0}
       <div class="mt-3 space-y-2">

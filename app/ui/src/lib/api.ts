@@ -515,6 +515,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     blast_radius: (raw.blast_radius as IncidentDetail['blast_radius']) || null,
     attribution: normalizeAttribution(raw.attribution),
     ai: ((raw.metadata as Record<string, unknown> | undefined)?.ai as IncidentDetail['ai']) ?? null,
+    plan_options: ((raw.metadata as Record<string, unknown> | undefined)?.plan_options as IncidentDetail['plan_options']) ?? null,
     plan: primaryPlan,
     plans: plansRaw.map((p) => normalizePlan(p)).filter(Boolean) as RecoveryPlan[],
     verification:
