@@ -34,13 +34,13 @@ POLL_S = 10.0
 _POOL_KEY = "maxConnections:"
 
 
-def _find_pool_value(text: str) -> Optional[Tuple[int, str, str, str]]:
-    """Return (line_index, old_value, prefix, suffix) of the first maxConnections line, or None."""
+def _find_pool_value(text: str, key: str = _POOL_KEY) -> Optional[Tuple[int, str, str, str]]:
+    """Return (line_index, old_value, prefix, suffix) of the first `key` line, or None."""
     for i, line in enumerate(text.split("\n")):
         stripped = line.lstrip(" \t")
-        if not stripped.startswith(_POOL_KEY):
+        if not stripped.startswith(key):
             continue
-        value_part = stripped[len(_POOL_KEY):].lstrip(" \t")
+        value_part = stripped[len(key):].lstrip(" \t")
         digits = ""
         for ch in value_part:
             if not ch.isdigit():
@@ -52,8 +52,8 @@ def _find_pool_value(text: str) -> Optional[Tuple[int, str, str, str]]:
     return None
 
 
-def _set_pool_value(text: str, new_value: int) -> str:
-    found = _find_pool_value(text)
+def _set_pool_value(text: str, new_value: int, key: str = _POOL_KEY) -> str:
+    found = _find_pool_value(text, key)
     if found is None:
         return text
     i, _, prefix, suffix = found
@@ -104,31 +104,45 @@ def _headers() -> Dict[str, str]:
     }
 
 
-async def run_bad_deploy(new_value: int = 2) -> None:
-    """Open a PR lowering the pool, wait for required checks, merge it."""
+# Realistic bad changes an engineer might push. Nothing here tells CHA-BAGAN what changed:
+# it must find the commit, the field and the right value on its own from telemetry and Git.
+FAULTS: Dict[str, Dict[str, Any]] = {
+    "pool": {"key": "maxConnections:", "value": 2, "branch": "bad-pool",
+             "message": "hotfix: cap ledger maxConnections {old} -> {new}"},
+    "outlier": {"key": "consecutive5xxErrors:", "value": 1, "branch": "eject-faster",
+                "message": "tune: eject ledger hosts on the first 5xx (consecutive5xxErrors {old} -> {new})"},
+}
+
+
+async def run_bad_deploy(new_value: int = 2, fault: str = "pool") -> None:
+    """Open a PR with a bad mesh change, wait for required checks, merge it."""
+    spec = FAULTS[fault]
+    key = spec["key"]
+    if fault != "pool":
+        new_value = int(spec["value"])
     STATE.__init__()
     STATE.active = True
     STATE.started_at = datetime.now(timezone.utc).isoformat()
-    branch = f"demo/bad-pool-{int(time.time())}"
+    branch = f"demo/{spec['branch']}-{int(time.time())}"
     try:
         async with httpx.AsyncClient(base_url=API, headers=_headers(), timeout=20.0) as gh:
             f = await gh.get(f"/repos/{REPO}/contents/{PATH}", params={"ref": BASE})
             f.raise_for_status()
             body = f.json()
             text = base64.b64decode(body["content"]).decode("utf-8")
-            found = _find_pool_value(text)
+            found = _find_pool_value(text, key)
             if found is None:
-                raise RuntimeError(f"maxConnections not found in {PATH}")
+                raise RuntimeError(f"{key.rstrip(':')} not found in {PATH}")
             old_value = found[1]
             if old_value == str(new_value):
-                STATE.step(f"{PATH} already has maxConnections: {new_value}; nothing to deploy")
+                STATE.step(f"{PATH} already has {key} {new_value}; nothing to deploy")
                 return
-            patched = _set_pool_value(text, new_value)
+            patched = _set_pool_value(text, new_value, key)
 
             ref = await gh.get(f"/repos/{REPO}/git/ref/heads/{BASE}")
             ref.raise_for_status()
             (await gh.post(f"/repos/{REPO}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": ref.json()["object"]["sha"]})).raise_for_status()
-            message = f"hotfix: cap ledger maxConnections {old_value} -> {new_value}"
+            message = spec["message"].format(old=old_value, new=new_value)
             (
                 await gh.put(
                     f"/repos/{REPO}/contents/{PATH}",

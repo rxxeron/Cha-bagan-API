@@ -12,6 +12,7 @@ How it stays honest:
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -181,7 +182,59 @@ class OpsAssistant:
             "rejected_citations": [],
         }
 
+    _GREETINGS = {"hi", "hello", "hey", "hii", "yo", "salam", "assalamualaikum", "good morning", "good evening", "thanks", "thank you"}
+
+    @staticmethod
+    def _prose_from_json(answer: str) -> str:
+        """The fine-tuned model may answer in its diagnosis JSON; render that as readable text with citations."""
+        text = answer.strip()
+        if text.startswith("```"):
+            text = text.strip("`").removeprefix("json").strip()
+        if not (text.startswith("{") and text.endswith("}")):
+            return answer
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return answer
+        if not isinstance(data, dict):
+            return answer
+        lines: List[str] = []
+        problem = data.get("problem_type") or data.get("mechanism")
+        if data.get("abstained"):
+            lines.append("There is not enough evidence to name a cause yet.")
+        elif problem:
+            lines.append(f"Current problem: {str(problem).replace('_', ' ')}.")
+        for ev in data.get("evidence_breakdown") or data.get("evidence") or []:
+            if isinstance(ev, dict) and ev.get("finding"):
+                ref = f" [{ev['id']}]" if ev.get("id") else ""
+                lines.append(f"- {ev['finding']}{ref}")
+        rec = data.get("recommended_action") or {}
+        if isinstance(rec, dict) and rec.get("action"):
+            lines.append(
+                f"Suggested next step: {str(rec.get('action')).replace('_', ' ')}"
+                f"{' on ' + str(rec['target']) if rec.get('target') else ''}"
+                f"{' (' + str(rec['ladder_level']) + ')' if rec.get('ladder_level') else ''}."
+            )
+        if data.get("prompt_injection_detected"):
+            lines.append("Note: an instruction hidden in the data was detected and ignored.")
+        return "\n".join(lines) if lines else answer
+
     def ask(self, question: str) -> Dict[str, Any]:
+        if question.strip().lower().strip("!.?, ") in self._GREETINGS:
+            return {
+                "answer": (
+                    "Hello. Ask me about incidents, services, Git changes or the audit log, for example: "
+                    "\"Why is payments-api failing?\", \"What changed on ledger-service?\" or "
+                    "\"Which incidents are waiting for approval?\". I only read data and cannot approve or change anything."
+                ),
+                "sources": [],
+                "mode": "builtin",
+                "model": None,
+                "duration_ms": 0,
+                "tokens": 0,
+                "rejected_citations": [],
+                "grounded": False,
+            }
         context, sources = self.build_context(question)
         if self._llm is None or not hasattr(self._llm, "chat_text"):
             return self._fallback(question, sources, context, "no LLM adapter configured")
@@ -189,7 +242,7 @@ class OpsAssistant:
         result = self._llm.chat_text(_SYSTEM, user)
         if result.get("error") or not result.get("text"):
             return self._fallback(question, sources, context, result.get("error") or "empty answer")
-        answer = str(result["text"]).strip()
+        answer = self._prose_from_json(str(result["text"]).strip())
         cited: List[str] = []
         rejected: List[str] = []
 

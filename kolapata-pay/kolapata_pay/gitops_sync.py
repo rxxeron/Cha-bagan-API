@@ -137,6 +137,17 @@ def fetch_desired() -> Dict[str, Any]:
     return {"revision": revision, "commit": commit, "manifest_text": manifest_text}
 
 
+def _seconds(value: Any) -> float:
+    text = str(value).strip().lower()
+    if text.endswith("ms"):
+        return float(text[:-2]) / 1000.0
+    if text.endswith("m"):
+        return float(text[:-1]) * 60.0
+    if text.endswith("s"):
+        return float(text[:-1])
+    return float(text)
+
+
 def parse_manifest(text: str) -> Dict[str, Any]:
     """Translate mesh objects into the live knobs the services expose."""
     desired: Dict[str, Any] = {}
@@ -154,6 +165,11 @@ def parse_manifest(text: str) -> Dict[str, Any]:
                 desired["max_connections"] = int(tcp["maxConnections"])
             if "http1MaxPendingRequests" in http:
                 desired["http1_max_pending_requests"] = int(http["http1MaxPendingRequests"])
+            outlier = (spec.get("trafficPolicy") or {}).get("outlierDetection") or {}
+            if "consecutive5xxErrors" in outlier:
+                desired["outlier_consecutive_5xx"] = int(outlier["consecutive5xxErrors"])
+            if "baseEjectionTime" in outlier:
+                desired["outlier_base_ejection_s"] = _seconds(outlier["baseEjectionTime"])
         elif kind == "VirtualService" and name == CANARY_ROUTE_NAME:
             for route in spec.get("http") or []:
                 for dest in route.get("route") or []:
@@ -245,7 +261,7 @@ def _live_payments_config(client: httpx.Client) -> Dict[str, Any]:
 
 def _apply(client: httpx.Client, desired: Dict[str, Any], revision: str) -> Dict[str, Any]:
     body: Dict[str, Any] = {"git_revision": revision[:7], "build_version": f"gitops@{revision[:7]}"}
-    for key in ("max_connections", "canary_weight_pct"):
+    for key in ("max_connections", "canary_weight_pct", "outlier_consecutive_5xx", "outlier_base_ejection_s"):
         if key in desired:
             body[key] = desired[key]
     resp = client.post(f"{PAYMENTS_API_URL}/admin/config", json=body)
@@ -255,7 +271,7 @@ def _apply(client: httpx.Client, desired: Dict[str, Any], revision: str) -> Dict
 
 def _drift(live: Dict[str, Any], desired: Dict[str, Any]) -> Dict[str, Any]:
     drift: Dict[str, Any] = {}
-    for key in ("max_connections", "canary_weight_pct"):
+    for key in ("max_connections", "canary_weight_pct", "outlier_consecutive_5xx", "outlier_base_ejection_s"):
         if key in desired and key in live and live[key] != desired[key]:
             drift[key] = {"live": live[key], "desired": desired[key]}
     return drift

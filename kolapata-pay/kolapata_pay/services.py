@@ -126,6 +126,14 @@ class ServiceRuntime:
         self.latency_ms = 18 if role == "ledger-service" else 8
         self.fail_rate = 0.0
         self.canary_weight_pct = 5
+        # Envoy outlier detection on payments-api's client side toward ledger-service (synced from Git).
+        self.outlier_consecutive_5xx = 5
+        self.outlier_base_ejection_s = 30.0
+        self.consecutive_5xx = 0
+        self.ejected_until = 0.0
+        self.ejections = 0
+        # A real ledger has rare transient failures; harmless unless outlier detection over-reacts.
+        self.transient_error_rate = float(os.environ.get("LEDGER_TRANSIENT_ERROR_RATE", "0.004")) if role == "ledger-service" else 0.0
         self.traffic_enabled = True
         self.traffic_rps = 5
 
@@ -309,11 +317,30 @@ async def healthz() -> Dict[str, Any]:
         "last_latency_ms": rt.last_latency_ms,
         "max_connections": rt.max_connections,
         "canary_weight_pct": rt.canary_weight_pct,
+        "outlier_consecutive_5xx": rt.outlier_consecutive_5xx,
+        "outlier_base_ejection_s": rt.outlier_base_ejection_s,
+        "ejections": rt.ejections,
         "latency_ms": rt.latency_ms,
         "fail_rate": rt.fail_rate,
         "otlp_flushes": rt.emitter.flushes_sent,
         "otlp_ok": rt.emitter.last_flush_ok,
     }
+
+
+def _outlier_observe(status_code: int) -> None:
+    """Envoy-style consecutive-5xx outlier detection for the single ledger-service host.
+
+    Envoy always allows ejecting at least one host, so with one ledger host an ejection takes
+    the whole upstream out for baseEjectionTime x number of ejections.
+    """
+    if status_code < 500:
+        rt.consecutive_5xx = 0
+        return
+    rt.consecutive_5xx += 1
+    if rt.consecutive_5xx >= max(1, int(rt.outlier_consecutive_5xx)):
+        rt.consecutive_5xx = 0
+        rt.ejections += 1
+        rt.ejected_until = time.time() + float(rt.outlier_base_ejection_s) * min(rt.ejections, 3)
 
 
 @app.post("/admin/config")
@@ -326,6 +353,9 @@ async def update_config(request: Request) -> Dict[str, Any]:
         "latency_ms",
         "fail_rate",
         "canary_weight_pct",
+        "outlier_consecutive_5xx",
+        "outlier_base_ejection_s",
+        "transient_error_rate",
         "traffic_enabled",
         "traffic_rps",
     ):
@@ -462,8 +492,9 @@ async def ledger_transfer(request: Request) -> JSONResponse:
     t0 = time.perf_counter()
     body = await request.json()
 
-    # Canary or fault failure injection
-    if rt.fail_rate > 0 and (secrets.randbelow(1000) / 1000.0) < rt.fail_rate:
+    # Canary or fault failure injection; plus the ledger's rare transient errors
+    effective_fail = max(rt.fail_rate, rt.transient_error_rate)
+    if effective_fail > 0 and (secrets.randbelow(100000) / 100000.0) < effective_fail:
         await asyncio.sleep(0.012)
         elapsed = (time.perf_counter() - t0) * 1000.0
         rt.record(elapsed, True)
@@ -689,6 +720,24 @@ async def payments_api_pay(req: PaymentRequest, request: Request) -> JSONRespons
                 span_id=span_id,
                 attributes={"response_flags": "UO", "reporter": "source", "upstream": "ledger-service"},
             )
+        elif target_svc == "ledger-service" and time.time() < rt.ejected_until:
+            # Outlier detection ejected the only ledger host: Envoy answers 503 UH without calling it.
+            status_code = 503
+            response_flags = "UH"
+            error_reason = (
+                f"no healthy upstream: ledger-service ejected by outlier detection "
+                f"(consecutive5xxErrors={rt.outlier_consecutive_5xx}, ejection #{rt.ejections})"
+            )
+            async with rt.conn_lock:
+                rt.active_conns = max(0, rt.active_conns - 1)
+            rt.emitter.emit_log(
+                service="payments-api",
+                severity="ERROR",
+                body=f'status=503 response_flags=UH reporter=source upstream=ledger-service msg="{error_reason}"',
+                trace_id=trace_id,
+                span_id=span_id,
+                attributes={"response_flags": "UH", "reporter": "source", "upstream": "ledger-service"},
+            )
         else:
             try:
                 if rt.max_connections <= 5:
@@ -708,6 +757,8 @@ async def payments_api_pay(req: PaymentRequest, request: Request) -> JSONRespons
                 if status_code >= 500:
                     response_flags = "UPE"
                     error_reason = "ledger_internal_error"
+                if target_svc == "ledger-service":
+                    _outlier_observe(status_code)
             except Exception as exc:
                 status_code = 503
                 response_flags = "UH"
@@ -981,6 +1032,23 @@ async def gateway_chaos_pool() -> Dict[str, Any]:
     return r.json()
 
 
+@app.post("/mesh/chaos/outlier")
+async def gateway_chaos_outlier() -> Dict[str, Any]:
+    """Bad deploy through Git: outlier detection ejects ledger-service on its first 5xx."""
+    assert rt.client is not None
+    if gitops_deploy.enabled():
+        if not gitops_deploy.STATE.active:
+            rt.traffic_rps = 12
+            _spawn(gitops_deploy.run_bad_deploy(fault="outlier"))
+        return gitops_deploy.STATE.snapshot()
+    rt.traffic_rps = 12
+    r = await rt.client.post(
+        f"{SERVICE_URLS['payments-api']}/admin/config",
+        json={"outlier_consecutive_5xx": 1, "build_version": "v2.14.3-eject-fast", "git_revision": "e5c1a07"},
+    )
+    return r.json()
+
+
 @app.post("/mesh/chaos/canary-fail")
 async def gateway_chaos_canary() -> Dict[str, Any]:
     assert rt.client is not None
@@ -1132,6 +1200,9 @@ async def gateway_ui() -> str:
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button onclick="callChaos('/mesh/chaos/connection-pool')" class="rounded-lg border border-red-500/45 bg-red-500/15 px-3 py-2 font-mono text-[11px] font-bold text-red-200 hover:bg-red-500/25">
               💥 Deploy Bad Pool (200→2)
+            </button>
+            <button onclick="callChaos('/mesh/chaos/outlier')" class="rounded-lg border border-red-500/45 bg-red-500/15 px-3 py-2 font-mono text-[11px] font-bold text-red-200 hover:bg-red-500/25">
+              💥 Deploy Bad Outlier Rule (5→1)
             </button>
             <button onclick="callChaos('/mesh/chaos/canary-fail')" class="rounded-lg border border-amber-400/45 bg-amber-400/15 px-3 py-2 font-mono text-[11px] font-bold text-amber-200 hover:bg-amber-400/25">
               🐤 Break Canary (:9105)
