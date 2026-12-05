@@ -269,3 +269,15 @@ def test_status_shows_the_blamed_commit_and_the_pushed_fix_diff(monkeypatch: pyt
     adapter.sync_status(_action())
     code_calls = [p for _, p in fake.calls[calls_before:] if p.endswith(("/files", "/commits/abc"))]
     assert code_calls == [], "diffs are cached between polls"
+
+
+def test_work_log_records_each_step_with_the_written_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    adapter = _adapter(FakeGitHub())
+    adapter.execute_action(_action(), context={"incident_id": "INC-9"})
+    events = adapter.progress_for("INC-9")
+    assert [e["step"] for e in events] == ["start", "read", "write", "branch", "commit", "pr"]
+    write = events[2]
+    assert write["code"].endswith("maxConnections: 200")
+    assert events[-1]["pr_url"] == "https://github.com/owner/repo/pull/7"
+    assert adapter.progress_for("INC-other") == []

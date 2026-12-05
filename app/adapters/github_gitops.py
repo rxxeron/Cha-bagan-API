@@ -21,6 +21,7 @@ import base64
 import os
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -153,6 +154,12 @@ class GitHubPullRequestRemediationAdapter:
         self._lock = threading.Lock()
         self.pr_artifacts: Dict[str, Dict[str, Any]] = {}
         self._code_cache: Dict[str, Dict[str, Any]] = {}
+        # Live work log per incident, so the UI can show each step while the agent writes the fix.
+        self.progress: Dict[str, List[Dict[str, Any]]] = {}
+        try:
+            self._pace = max(0.0, float(os.environ.get("GITOPS_PROGRESS_PACE_SECONDS", "0")))
+        except ValueError:
+            self._pace = 0.0
 
     @property
     def adapter_name(self) -> str:
@@ -245,6 +252,17 @@ class GitHubPullRequestRemediationAdapter:
         return "\n".join(lines)
 
     # -- RemediationPort --------------------------------------------------------
+    def _emit(self, incident_id: str, step: str, detail: str, status: str = "done", **extra: Any) -> None:
+        event = {"step": step, "detail": detail, "status": status, "at": time.time(), **extra}
+        with self._lock:
+            self.progress.setdefault(incident_id, []).append(event)
+        if self._pace and status != "error":
+            time.sleep(self._pace)
+
+    def progress_for(self, incident_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self.progress.get(incident_id, []))
+
     def execute_action(
         self,
         action: RecoveryAction,
@@ -261,6 +279,11 @@ class GitHubPullRequestRemediationAdapter:
             return result
         kind, name = split
         branch = self._branch_for(action)
+        inc_id = str(ctx.get("incident_id", "unknown"))
+        if not action.dry_run:
+            with self._lock:
+                self.progress[inc_id] = []
+            self._emit(inc_id, "start", f"Plan approved. Starting work on {kind}/{name}: set {field} to {new_value}.")
 
         try:
             # Idempotent replay: the branch name is derived from the idempotency key.
@@ -274,9 +297,13 @@ class GitHubPullRequestRemediationAdapter:
             file_resp.raise_for_status()
             file_json = file_resp.json()
             current = base64.b64decode(file_json["content"]).decode("utf-8")
+            if not action.dry_run:
+                self._emit(inc_id, "read", f"Read {self.manifest_path} from {self.repo}@{self.base_branch} ({len(current.splitlines())} lines).")
             try:
                 patched, old_value = patch_yaml_field(current, kind, name, field, new_value)
             except YamlPatchError as exc:
+                if not action.dry_run:
+                    self._emit(inc_id, "write", f"Could not patch the manifest: {exc}", status="error")
                 return self._failure(action, f"Cannot build GitOps patch: {exc}")
             if old_value == new_value:
                 return RemediationResult(
@@ -299,6 +326,11 @@ class GitHubPullRequestRemediationAdapter:
                     details={"adapter": "gitops", "repo": self.repo, "branch": branch, "diff": diff},
                     provenance="implemented",
                 )
+            self._emit(
+                inc_id, "write",
+                f"Wrote the fix in {self.manifest_path}: {kind}/{name} {field} {old_value} -> {new_value}.",
+                code=diff, file=self.manifest_path,
+            )
 
             base_ref = self._call("GET", f"/repos/{self.repo}/git/ref/heads/{self.base_branch}")
             base_ref.raise_for_status()
@@ -306,6 +338,7 @@ class GitHubPullRequestRemediationAdapter:
             ref_resp = self._call("POST", f"/repos/{self.repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": base_sha})
             if ref_resp.status_code not in (201, 422):  # 422: branch already exists from an interrupted attempt
                 ref_resp.raise_for_status()
+            self._emit(inc_id, "branch", f"Created branch {branch} from {self.base_branch} ({base_sha[:7]}).")
 
             commit_message = (
                 f"fix(mesh): set {kind}/{name} {field} {old_value} -> {new_value}\n\n"
@@ -323,6 +356,7 @@ class GitHubPullRequestRemediationAdapter:
             )
             put_resp.raise_for_status()
             commit_sha = put_resp.json()["commit"]["sha"]
+            self._emit(inc_id, "commit", f"Committed and pushed {commit_sha[:7]} to {branch}.", commit=commit_sha[:7])
 
             pr_resp = self._call(
                 "POST",
@@ -344,12 +378,17 @@ class GitHubPullRequestRemediationAdapter:
                 "diff": diff,
                 "strategy": "targeted_field_patch",
             }
+            self._emit(
+                inc_id, "pr", f"Opened pull request #{pr['number']} on {self.repo}. CI and a human review gate the merge.",
+                pr_url=pr["html_url"], pr_number=pr["number"],
+            )
             with self._lock:
                 self.pr_artifacts[action.id] = artifact
             result = self._result_from_pr(action, pr, replayed=False, extra=artifact)
             result.commit_sha = commit_sha[:7]
             return result
         except (httpx.HTTPError, RuntimeError, KeyError) as exc:
+            self._emit(inc_id, "error", f"Stopped: {type(exc).__name__}: {exc}", status="error")
             return self._failure(action, f"GitOps PR could not be opened: {type(exc).__name__}: {exc}", {"branch": branch})
 
     def compensate_action(

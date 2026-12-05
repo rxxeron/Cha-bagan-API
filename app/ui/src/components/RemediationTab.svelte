@@ -17,6 +17,7 @@
   import { formatBST, RECOVERY_LADDER } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
   import GitOpsPanel from './GitOpsPanel.svelte';
+  import AgentWorkFeed from './AgentWorkFeed.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -510,6 +511,7 @@
     {/if}
 
     <!-- GitOps PR status and human merge (role + approval code enforced by the server) -->
+    <AgentWorkFeed incidentId={incident.id} {busy} />
     <GitOpsPanel incidentId={incident.id} canMerge={true} />
 
     <!-- Step 5 & 6: Verification & Human-Only Closure -->

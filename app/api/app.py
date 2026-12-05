@@ -2194,6 +2194,15 @@ def create_app(
         )
         return _serialize_incident(inc)
 
+    @api.get("/incidents/{incident_id}/work-log")
+    def get_work_log(request: Request, incident_id: str) -> Dict[str, Any]:
+        """Live steps the remediation agent has taken for this incident (read, write, branch, commit, PR)."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        adapter = _get_container(request).remediation
+        events = adapter.progress_for(incident_id.upper()) if hasattr(adapter, "progress_for") else []
+        return {"incident_id": incident_id, "events": events}
+
     @api.post("/incidents/{incident_id}/actions")
     def post_action(
         request: Request, incident_id: str, body: ExecuteActionRequest
