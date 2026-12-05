@@ -483,6 +483,20 @@ class IncidentLifecycleManager:
                 context={"current_status": inc.status.value},
             )
 
+        # Do not ask for approval again for work that is already done: if every requested action's
+        # idempotency key already ran successfully, the executed plan is still the current plan.
+        requested_keys = {str(raw.get("idempotency_key", "")).strip() for raw in actions}
+        if requested_keys and "" not in requested_keys and all(
+            inc.executed_idempotency_keys.get(k, {}).get("succeeded") for k in requested_keys
+        ):
+            for existing in reversed(inc.plans):
+                if existing.status == "EXECUTED" and requested_keys <= {a.idempotency_key for a in existing.actions}:
+                    if inc.plans[-1] is not existing:
+                        inc.plans.remove(existing)
+                        inc.plans.append(existing)
+                        self._store.save_incident(inc)
+                    return existing
+
         built_actions: List[RecoveryAction] = []
         for idx, raw in enumerate(actions, start=1):
             try:
@@ -831,6 +845,18 @@ class IncidentLifecycleManager:
         if idempotency_key in inc.executed_idempotency_keys and not dry_run:
             prior = inc.executed_idempotency_keys[idempotency_key]
             action.replayed_count += 1
+            if prior.get("succeeded", True) and not action.executed:
+                # Same side effect already happened under an earlier plan: this plan is done too.
+                action.executed = True
+                action.executed_at = self._clock.now_iso()
+                action.execution_result = dict(prior)
+                plan.status = "EXECUTED"
+                if inc.status in (IncidentStatus.PLANNING, IncidentStatus.AWAITING_APPROVAL, IncidentStatus.ESCALATED, IncidentStatus.EXECUTING):
+                    try:
+                        validate_transition(inc.status, IncidentStatus.VERIFYING)
+                        inc.status = IncidentStatus.VERIFYING
+                    except DomainError:
+                        pass
             self.record_audit(
                 inc,
                 AuditEventType.ACTION_REPLAYED,

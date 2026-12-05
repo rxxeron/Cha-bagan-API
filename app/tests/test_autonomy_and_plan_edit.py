@@ -105,3 +105,28 @@ def test_edited_plan_is_executed_and_the_edit_is_recorded(tmp_path: Path) -> Non
     assert executed["actions"][0]["executed"] is True
     assert executed["actions"][0]["parameters"]["to_value"] == "150"
     assert executed["edited_by"]
+
+
+def test_executed_plan_is_not_asked_for_again(tmp_path: Path) -> None:
+    """Approve + execute once; opening the incident and asking for a plan again must not re-ask for approval."""
+    client, _ = _make_client(tmp_path)
+    inc = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    inc_id = inc["id"]
+    plan = inc["plans"][-1]
+    act = plan["actions"][0]
+    assert client.post(f"/incidents/{inc_id}/approvals", json={"decision": "approve", "plan_id": plan["id"], "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
+    assert client.post(f"/incidents/{inc_id}/actions", json={"plan_id": plan["id"], "action_id": act["id"], "idempotency_key": act["idempotency_key"]}, headers=SRE_HEADERS).status_code in (200, 201, 202)
+    done = client.get(f"/incidents/{inc_id}").json()
+    assert done["status"] == "VERIFYING"
+
+    # Same fix requested again (e.g. "Refresh Plan"): the executed plan is returned, no new approval.
+    again = client.post(
+        f"/incidents/{inc_id}/plans",
+        json={"actions": [{k: act[k] for k in ("ladder_level", "action", "target", "idempotency_key", "parameters")}]},
+        headers=SRE_HEADERS,
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == plan["id"]
+    after = client.get(f"/incidents/{inc_id}").json()
+    assert after["status"] == "VERIFYING"
+    assert len(after["plans"]) == len(done["plans"])
