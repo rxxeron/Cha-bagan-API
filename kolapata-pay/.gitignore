@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.local
+.neon
+.neon/
+node_modules/
+data/
+*.db

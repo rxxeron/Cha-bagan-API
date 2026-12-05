@@ -1,0 +1,116 @@
+# Distributed HA Docker Compose for Kolapata Pay (Database-per-Service):
+# - Nginx Load Balancer (:9080) -> gateway-edge (:9100) -> 2x payments-api replicas
+# - Isolated per-service DB env vars (Neon Postgres / CockroachDB / Supabase) + Redis for fx-rates-cache
+services:
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+
+  settlement-service:
+    build: .
+    environment:
+      SERVICE_ROLE: settlement-service
+      SETTLEMENT_DATABASE_URL: ${SETTLEMENT_DATABASE_URL:-${DATABASE_URL:-}}
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9107"]
+    ports: ["9107:9107"]
+
+  fx-rates-cache:
+    build: .
+    environment:
+      SERVICE_ROLE: fx-rates-cache
+      FX_REDIS_URL: ${FX_REDIS_URL:-redis://redis:6379/0}
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9106"]
+    ports: ["9106:9106"]
+    depends_on: [redis]
+
+  ledger-canary:
+    build: .
+    environment:
+      SERVICE_ROLE: ledger-canary
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9105"]
+    ports: ["9105:9105"]
+
+  fx-rates-service:
+    build: .
+    environment:
+      SERVICE_ROLE: fx-rates-service
+      FX_RATES_CACHE_URL: http://fx-rates-cache:9106
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9104"]
+    ports: ["9104:9104"]
+    depends_on: [fx-rates-cache]
+
+  kyc-service:
+    build: .
+    environment:
+      SERVICE_ROLE: kyc-service
+      KYC_DATABASE_URL: ${KYC_DATABASE_URL:-${DATABASE_URL:-}}
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9103"]
+    ports: ["9103:9103"]
+
+  ledger-service:
+    build: .
+    environment:
+      SERVICE_ROLE: ledger-service
+      LEDGER_DATABASE_URL: ${LEDGER_DATABASE_URL:-${DATABASE_URL:-}}
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9102"]
+    ports: ["9102:9102"]
+
+  payments-api-1:
+    build: .
+    environment:
+      SERVICE_ROLE: payments-api
+      PAYMENTS_DATABASE_URL: ${PAYMENTS_DATABASE_URL:-${DATABASE_URL:-}}
+      LEDGER_SERVICE_URL: http://ledger-service:9102
+      KYC_SERVICE_URL: http://kyc-service:9103
+      FX_RATES_SERVICE_URL: http://fx-rates-service:9104
+      LEDGER_CANARY_URL: http://ledger-canary:9105
+      SETTLEMENT_SERVICE_URL: http://settlement-service:9107
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9101"]
+    ports: ["9101:9101"]
+    depends_on: [ledger-service, kyc-service, fx-rates-service, ledger-canary, settlement-service]
+
+  payments-api-2:
+    build: .
+    environment:
+      SERVICE_ROLE: payments-api
+      PAYMENTS_DATABASE_URL: ${PAYMENTS_DATABASE_URL:-${DATABASE_URL:-}}
+      LEDGER_SERVICE_URL: http://ledger-service:9102
+      KYC_SERVICE_URL: http://kyc-service:9103
+      FX_RATES_SERVICE_URL: http://fx-rates-service:9104
+      LEDGER_CANARY_URL: http://ledger-canary:9105
+      SETTLEMENT_SERVICE_URL: http://settlement-service:9107
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9101"]
+    ports: ["9111:9101"]
+    depends_on: [ledger-service, kyc-service, fx-rates-service, ledger-canary, settlement-service]
+
+  gateway-edge:
+    build: .
+    environment:
+      SERVICE_ROLE: gateway-edge
+      DATABASE_URL: ${DATABASE_URL:-}
+      PAYMENTS_API_URL: http://payments-api-1:9101
+      LEDGER_SERVICE_URL: http://ledger-service:9102
+      KYC_SERVICE_URL: http://kyc-service:9103
+      FX_RATES_SERVICE_URL: http://fx-rates-service:9104
+      LEDGER_CANARY_URL: http://ledger-canary:9105
+      FX_RATES_CACHE_URL: http://fx-rates-cache:9106
+      SETTLEMENT_SERVICE_URL: http://settlement-service:9107
+      KOLAPATA_OTLP_ENDPOINT: ${KOLAPATA_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+    command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9100"]
+    ports: ["9100:9100"]
+    depends_on: [payments-api-1, payments-api-2]
+
+  nginx-lb:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports: ["9080:9080"]
+    depends_on: [gateway-edge, payments-api-1, payments-api-2]

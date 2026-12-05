@@ -62,6 +62,7 @@ The company in the challenge, Kolapata Pay Ltd., and every person, service and r
 
 | Path | What it is |
 |---|---|
+| `kolapata-pay/` | Our live 8-service Kolapata Pay mesh (OTLP metrics/logs/traces, Istio-style manifests, GitOps sync controller); drives Mode D |
 | `statement/` | The final problem statement: `.docx` and a rendered `.pdf` |
 | `fixtures/scenario-A…H.compact.json` | Part I fixtures in the shipped compact form (Appendix A.2); counts match Appendix A.3 |
 | `fixtures/corrected/` | A-H on the corrected readings of Section 17 (Part II uses these) |
@@ -232,16 +233,17 @@ Switch `telemetry` adapter live to `live` in the UI (`TopBar → Adapters`) or v
 
 #### Mode D — Live Kolapata Pay mesh with real GitOps (the full end-to-end demo)
 
-Kolapata Pay is our own 8-service stand-in for the brief's mesh (separate repo `rxxeron/kolapata-pay`, branch
-`feat/gitops-live-mesh`). It emits Istio-style metrics, logs and traces through the OTel Collector, and its mesh
+Kolapata Pay is our own 8-service stand-in for the brief's mesh, a documented additional fictional system (statement
+Section 16). Its full source is vendored in [`kolapata-pay/`](kolapata-pay/README.md); the GitHub repo
+`rxxeron/kolapata-pay` plays the mesh's GitOps **config repository**, which is where fix PRs are opened and merged. It emits Istio-style metrics, logs and traces through the OTel Collector, and its mesh
 config lives in Git. Start, each in its own terminal, after Mode C's Docker stack:
 
 ```powershell
-# Terminal D: the 8 services (:9100-9107). Loads kolapata-pay/.env (database URLs) and a GitHub token for "Deploy Bad Pool"
-cd D:\kolapata-pay; Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }; $env:PYTHONPATH = "D:\kolapata-pay"; $env:GITHUB_TOKEN = (gh auth token); D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.launch_mesh
+# Terminal D: the 8 services (:9100-9107). Loads kolapata-pay/.env if present (copy kolapata-pay/.env.example; without DATABASE_URL it uses local SQLite) and a GitHub token for "Deploy Bad Pool"
+cd D:\MU_Hackathon\kolapata-pay; if (Test-Path .env) { Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') } }; $env:PYTHONPATH = "D:\MU_Hackathon\kolapata-pay"; $env:GITHUB_TOKEN = (gh auth token); D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.launch_mesh
 
 # Terminal A: the GitOps sync controller (:9108), Argo CD-style; self-heal off so a bad deploy stays visible
-cd D:\kolapata-pay; $env:GITOPS_SELF_HEAL = "false"; D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.gitops_sync
+cd D:\MU_Hackathon\kolapata-pay; $env:GITOPS_SELF_HEAL = "false"; D:\MU_Hackathon\.venv\Scripts\python -m kolapata_pay.gitops_sync
 
 # Terminal B: CHA-BAGAN on :8000, live by default, watching the mesh every 30 s
 cd D:\MU_Hackathon; Get-Content .env | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object { $k,$v = $_ -split '=',2; [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }; $env:GITHUB_TOKEN = (gh auth token); $env:MERGE_APPROVAL_CODE = "<choose one>"; $env:LIVE_WATCH_INTERVAL_SECONDS = "30"; $env:TELEMETRY_ADAPTER = "mesh"; $env:REMEDIATION_ADAPTER = "gitops"; $env:REASONING_ADAPTER = "llm"; .\.venv\Scripts\python -m uvicorn app.api.app:app --host 0.0.0.0 --port 8000
