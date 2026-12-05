@@ -384,8 +384,10 @@ def main() -> None:
         f"every {INTERVAL_SECONDS:g}s (self_heal={SELF_HEAL}); state on :{STATE_PORT}",
         flush=True,
     )
+    server.timeout = 0.5
     try:
-        server.serve_forever()  # NOSONAR: read-only state endpoint bound to 127.0.0.1 only
+        while not stop.is_set():
+            server.handle_request()
     except KeyboardInterrupt:
         pass
     finally:
