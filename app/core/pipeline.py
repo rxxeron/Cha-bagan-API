@@ -844,6 +844,9 @@ class IncidentPipeline(IncidentCommandPort):
                         "to_value": str(o.parameters.get("to_value", "")),
                         "extra_fields": len(o.parameters.get("patches") or []),
                         "summary": str(o.parameters.get("option_summary", "")),
+                        "idempotency_key": o.idempotency_key,
+                        "parameters": {k: v for k, v in o.parameters.items() if k != "option_summary"},
+                        "compensation_action": o.compensation_action,
                         "chosen": o is chosen,
                     }
                     for o in options

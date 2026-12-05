@@ -576,7 +576,18 @@
       // the self-heal gate refuses out-of-band edits that the GitOps controller would undo.
       const gitopsRevert =
         ladder === 'roll_back' && attr?.field && attr?.previous_value && attr?.object_name && attr?.change_event;
-      const actionBody = gitopsRevert
+      // A fix the AI listed as an option is created exactly as the AI wrote it (same key, all fields).
+      const opt = selectedIncident?.plan_options?.options?.find((o) => o.ladder_level === ladder && o.idempotency_key);
+      const actionBody = opt
+        ? {
+            ladder_level: opt.ladder_level,
+            action: opt.action,
+            target: opt.target,
+            idempotency_key: opt.idempotency_key,
+            parameters: opt.parameters ?? {},
+            compensation_action: opt.compensation_action ?? undefined,
+          }
+        : gitopsRevert
         ? {
             ladder_level: 'roll_back',
             action: 'open_revert_pr',

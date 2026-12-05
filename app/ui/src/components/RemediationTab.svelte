@@ -214,7 +214,7 @@
     </div>
 
     {#if incident.plan_options && incident.plan_options.options.length > 1}
-      <PlanOptionsCard options={incident.plan_options} />
+      <PlanOptionsCard options={incident.plan_options} current={incident.plan_options.options.find((o) => o.action === plan?.actions?.[0]?.action)?.ladder_level ?? null} {busy} onChoose={(lvl) => onCreatePlan(lvl)} />
     {/if}
 
     {#if plan && plan.actions.length > 0}
