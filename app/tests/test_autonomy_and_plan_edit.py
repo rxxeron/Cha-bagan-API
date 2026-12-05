@@ -1,0 +1,107 @@
+"""Judge-visible human checkpoints (Section 19):
+
+* the same action is held at L2 and executed at L3 after the operator changes the level;
+* an operator-edited plan is executed, with the edit stored as a correction.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.tests.test_part2_and_guardrails import SRE_HEADERS, _make_client
+
+
+def _run_at(client, level: str, scenario: str) -> dict:
+    resp = client.put(
+        "/agent/autonomy",
+        json={"default": level, "reason": f"Operator sets autonomy to {level}"},
+        headers=SRE_HEADERS,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["autonomy_default"] == level
+    run = client.post(f"/scenarios/{scenario}/run", params={"dataset": "corrected"}, headers=SRE_HEADERS)
+    assert run.status_code == 200, run.text
+    return run.json()["incident"]
+
+
+def test_same_action_held_at_l2_and_executed_at_l3(tmp_path: Path) -> None:
+    held_client, _ = _make_client(tmp_path / "l2")
+    held = _run_at(held_client, "L2", "C")
+    run_client, _ = _make_client(tmp_path / "l3")
+    ran = _run_at(run_client, "L3", "C")
+
+    held_plan, ran_plan = held["plans"][-1], ran["plans"][-1]
+    held_actions = [(a["action"], a["target"]) for a in held_plan["actions"]]
+    ran_actions = [(a["action"], a["target"]) for a in ran_plan["actions"]]
+    assert held_actions == ran_actions, "L2 and L3 must propose the same action"
+
+    # L2: the agent proposes but does not act.
+    assert held["autonomy_level"] == "L2"
+    assert held_plan["status"] != "EXECUTED"
+    assert not any(a["executed"] for a in held_plan["actions"])
+    assert held["status"] not in {"VERIFYING", "RESOLVED", "CLOSED"}
+
+    # L3: the same action runs and the incident moves to verification.
+    assert ran["autonomy_level"] == "L3"
+    assert ran_plan["status"] == "EXECUTED"
+    assert all(a["executed"] for a in ran_plan["actions"])
+    assert ran["status"] == "VERIFYING"
+
+
+def test_edited_plan_is_executed_and_the_edit_is_recorded(tmp_path: Path) -> None:
+    client, _ = _make_client(tmp_path)
+    inc = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    inc_id = inc["id"]
+    original = inc["plans"][-1]
+    assert original["status"] == "AWAITING_APPROVAL"
+    action = dict(original["actions"][0])
+    assert action["parameters"]["to_value"] == "200"
+
+    # Operator edits the proposed value before approving it.
+    edited_action = {
+        "id": action["id"],
+        "ladder_level": action["ladder_level"],
+        "action": action["action"],
+        "target": action["target"],
+        "idempotency_key": action["idempotency_key"] + "-edited",
+        "idempotency_class": action["idempotency_class"],
+        "parameters": {**action["parameters"], "to_value": "150"},
+    }
+    edit = client.post(
+        f"/incidents/{inc_id}/plans",
+        json={
+            "actions": [edited_action],
+            "edit_plan_id": original["id"],
+            "edit_reason": "Restore to 150, not 200: capacity review agreed a lower pool",
+        },
+        headers=SRE_HEADERS,
+    )
+    assert edit.status_code == 200, edit.text
+    plan = edit.json()
+    assert plan["edited_by"], "the edit must name who made it"
+    assert any("150" in note or "capacity review" in note for note in map(str, plan["edit_notes"]))
+    assert plan["actions"][0]["parameters"]["to_value"] == "150"
+
+    approve = client.post(
+        f"/incidents/{inc_id}/approvals",
+        json={"decision": "approve", "plan_id": plan["id"], "reason": "Edited plan reviewed"},
+        headers=SRE_HEADERS,
+    )
+    assert approve.status_code == 200, approve.text
+
+    execute = client.post(
+        f"/incidents/{inc_id}/actions",
+        json={
+            "plan_id": plan["id"],
+            "action_id": plan["actions"][0]["id"],
+            "idempotency_key": plan["actions"][0]["idempotency_key"],
+        },
+        headers=SRE_HEADERS,
+    )
+    assert execute.status_code in (200, 201, 202), execute.text
+
+    after = client.get(f"/incidents/{inc_id}").json()
+    executed = next(p for p in after["plans"] if p["id"] == plan["id"])
+    assert executed["actions"][0]["executed"] is True
+    assert executed["actions"][0]["parameters"]["to_value"] == "150"
+    assert executed["edited_by"]

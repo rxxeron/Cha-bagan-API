@@ -134,7 +134,7 @@ Our implementation strictly separates pure domain policy from infrastructure I/O
 | Layer | Path | Responsibility |
 | --- | --- | --- |
 | **Pure Domain Core** | `app/core/` | **100% Python stdlib only** (enforced by AST test `app/tests/test_architecture.py`). Implements `models.py`, `ports.py` (9 driven + 1 driving port), `slo.py`, `attribution.py`, `safety.py`, `lifecycle.py`, and the 8-stage `pipeline.py`. |
-| **Driven Adapters** | `app/adapters/` | Config-swappable `fixture` & `live` (PromQL/LogQL/TraceQL) telemetry adapters; `rules`, `llm` (Ollama `gemma4:e4b` / OpenAI-compatible), and `fault` (`llm-faults.json`) reasoning adapters; `simulated` & `git_pr` remediation adapters; SQLAlchemy `sqlite` / `postgresql` Event Store + CQRS + Transactional Outbox + Idempotency store; SSE & alert notifications; `ResilientExecutor`. |
+| **Driven Adapters** | `app/adapters/` | Config-swappable `fixture` & `live` (PromQL/LogQL/TraceQL) telemetry adapters; `rules`, `llm` (Ollama `chabagan-ops:4b` (fine-tuned Qwen3-4B) / OpenAI-compatible), and `fault` (`llm-faults.json`) reasoning adapters; `simulated` & `git_pr` remediation adapters; SQLAlchemy `sqlite` / `postgresql` Event Store + CQRS + Transactional Outbox + Idempotency store; SSE & alert notifications; `ResilientExecutor`. |
 | **Driving API & Worker** | `app/api/` | FastAPI HTTP + SSE server (`app/api/app.py`), Pydantic v2 schemas (`schemas.py`), HMAC-SHA256 RBAC sessions, Prometheus `/metrics`, and standalone Transactional Outbox & timeout worker (`python -m app.api.worker`). |
 | **Incident Commander UI** | `app/ui/` | Svelte 5 + Vite + Tailwind CSS v4 dark-obsidian console (`app/ui/dist/` served directly at `/`), featuring Operator Login Gate, interactive SVG 72h/burn-rate charts, Section 14D provenance badges, PIR Markdown export, 2-step Safety Confirm Modals, and Scenario/Variant/Judge Drawer. |
 | **HA & Chaos Infra** | `app/infra/` | R17 `docker-compose.ha.yml` (PostgreSQL 16 + Nginx 1.27 LB), `run_ha.ps1`, `verify_ha_chaos.ps1`, `verify_collector_outage.ps1`, and [app/infra/README.md](app/infra/README.md). |
@@ -353,7 +353,7 @@ diagnosis and fix accuracy, blind-spot abstention, prompt-injection resistance) 
 
 - **Runtime dependencies:** Python standard library (`app/core/`), FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2,
   `psycopg2-binary`, `httpx`, PyYAML, OpenTelemetry SDK/OTLP exporter, `prometheus-client`; Svelte 5, Vite, Tailwind
-  CSS v4; PostgreSQL 16, Nginx 1.27, OTel Collector, Prometheus, Loki, Tempo, Grafana; Ollama with `gemma4:e4b`;
+  CSS v4; PostgreSQL 16, Nginx 1.27, OTel Collector, Prometheus, Loki, Tempo, Grafana; Ollama with `chabagan-ops:4b`;
   GitHub (pull requests, branch protection) for the GitOps path. Kolapata Pay uses Neon Postgres, CockroachDB and
   Upstash Redis free tiers.
 - **Attribution:** the challenge statement, fixtures and acceptance cases are the organisers'. The team used AI coding
