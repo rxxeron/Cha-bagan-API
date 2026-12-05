@@ -18,10 +18,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -32,7 +31,35 @@ BASE = os.environ.get("GITOPS_BRANCH", "main")
 TIMEOUT_S = float(os.environ.get("BAD_DEPLOY_TIMEOUT_S", "600"))
 POLL_S = 10.0
 
-_POOL_LINE = re.compile(r"^([ \t]*maxConnections:[ \t]*)(\d+)([^\n]*)$", re.MULTILINE)
+_POOL_KEY = "maxConnections:"
+
+
+def _find_pool_value(text: str) -> Optional[Tuple[int, str, str, str]]:
+    """Return (line_index, old_value, prefix, suffix) of the first maxConnections line, or None."""
+    for i, line in enumerate(text.split("\n")):
+        stripped = line.lstrip(" \t")
+        if not stripped.startswith(_POOL_KEY):
+            continue
+        value_part = stripped[len(_POOL_KEY):].lstrip(" \t")
+        digits = ""
+        for ch in value_part:
+            if not ch.isdigit():
+                break
+            digits += ch
+        if digits:
+            prefix = line[: len(line) - len(value_part)]
+            return i, digits, prefix, value_part[len(digits):]
+    return None
+
+
+def _set_pool_value(text: str, new_value: int) -> str:
+    found = _find_pool_value(text)
+    if found is None:
+        return text
+    i, _, prefix, suffix = found
+    lines = text.split("\n")
+    lines[i] = f"{prefix}{new_value}{suffix}"
+    return "\n".join(lines)
 
 
 def enabled() -> bool:
@@ -89,14 +116,14 @@ async def run_bad_deploy(new_value: int = 2) -> None:
             f.raise_for_status()
             body = f.json()
             text = base64.b64decode(body["content"]).decode("utf-8")
-            match = _POOL_LINE.search(text)
-            if not match:
+            found = _find_pool_value(text)
+            if found is None:
                 raise RuntimeError(f"maxConnections not found in {PATH}")
-            old_value = match.group(2)
+            old_value = found[1]
             if old_value == str(new_value):
                 STATE.step(f"{PATH} already has maxConnections: {new_value}; nothing to deploy")
                 return
-            patched = _POOL_LINE.sub(lambda m: f"{m.group(1)}{new_value}{m.group(3)}", text, count=1)
+            patched = _set_pool_value(text, new_value)
 
             ref = await gh.get(f"/repos/{REPO}/git/ref/heads/{BASE}")
             ref.raise_for_status()
