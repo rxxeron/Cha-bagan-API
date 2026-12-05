@@ -54,7 +54,7 @@ The company in the challenge, Kolapata Pay Ltd., and every person, service and r
 | **The AI** | `chabagan-ops:4b`, our own QLoRA fine-tune of Qwen3-4B (`training/`), served locally by Ollama. It judges change intent, picks the recovery step inside a code-computed safety envelope and writes the operator narrative. Code-enforced guardrails sit outside the model; a deterministic `rules` adapter is the fallback and baseline. |
 | **The live system it runs against** | **Kolapata Pay** (`kolapata-pay/`): our own 8-service payment mesh with GitOps-managed Istio-style config, realistic traffic and real OTLP telemetry. See [Kolapata Pay: what it is and why it is here](#kolapata-pay-what-it-is-and-why-it-is-here). |
 | **Production shape** | Two API instances behind Nginx, a separate outbox worker, PostgreSQL 16, OTel Collector + Prometheus + Loki + Tempo + Grafana, tamper-evident audit ledger, RBAC with four roles. |
-| **Proof** | `pytest app/tests`: 110 tests (architecture, port contracts, scenarios A-R, all variants, fresh-seed independence, zero-hardcoding audit, guardrails, autonomy and plan edits, live model). `tests/check_cases.py`: every acceptance number matches. |
+| **Proof** | `pytest app/tests`: 121 tests (architecture, port contracts, scenarios A-R, all variants, fresh-seed independence, zero-hardcoding audit, guardrails, autonomy and plan edits, live model). `tests/check_cases.py`: every acceptance number matches. |
 
 ## Architecture
 
@@ -74,6 +74,18 @@ How the pieces connect:
 
 Details: [ADRs](app/docs/adr/), [C4 diagrams](app/docs/architecture/c4-diagrams.md), [UI architecture](docs/UI_ARCHITECTURE.md), [API](docs/API.md).
 
+## What the operator sees during an incident
+
+| Feature | What it does |
+|---|---|
+| **The AI weighs real alternatives** | For each fault the safety ladder lists every fix it allows, each with when to choose it (config fault: revert or escalate; buggy canary: shift traffic off the canary, revert the release, or escalate). The model picks one and says why; the card shows every option, marks the AI's pick, and lets the operator choose another with **Use this fix**. |
+| **Live AI work log** | After approval the operator watches each step as it happens: read the config from Git, write the fix (shown as a diff), create a branch, commit, open the pull request (linked). |
+| **Fix diff and blamed commit** | The GitOps panel shows the commit that caused the incident and the exact diff the AI pushed. |
+| **Why the AI did each step** | The agent log explains what it observed, its diagnosis, why it chose the fix and what it changed. |
+| **Ask AI, per incident** | Every incident has a research chat grounded in that incident's evidence, plan, agent log, live changes and logs. Conversations are saved and every claim cites its source. |
+| **No approval loops** | A fix that already ran is not asked for again; an approved plan never times out into "escalated"; approving twice is one decision; a fix that a later commit undid is refused with "re-run diagnosis" instead of being reported as done. |
+| **Human-only merge and closure** | The AI opens PRs but never merges them; incidents close only after recovery is measured from telemetry. |
+
 ## Kolapata Pay: what it is and why it is here
 
 **What it is.** The statement's Kolapata Pay Ltd. is a fictional payments company whose mesh exists only as recorded fixtures. We built a running version of it, documented here as an additional fictional system (statement Section 16 allows this). The source is in [`kolapata-pay/`](kolapata-pay/README.md):
@@ -87,6 +99,8 @@ Details: [ADRs](app/docs/adr/), [C4 diagrams](app/docs/architecture/c4-diagrams.
 | Traffic model | A realistic Bangladeshi payments day: Asia/Dhaka time-of-day curve, weekend and salary-day effects, bursts, per-merchant ticket sizes, mostly BDT. A day can be compressed into minutes for demos. |
 | Storage | Database per service (local SQLite by default; Neon Postgres, CockroachDB, Upstash Redis optional). |
 | "Deploy Bad Pool" | Opens and merges a real commit that sets `maxConnections: 2`, exactly the kind of change the brief describes. |
+| "Deploy Bad Outlier Rule" | Merges a commit that ejects ledger hosts on their first 5xx (`consecutive5xxErrors: 5 -> 1`): 503 UH instead of UO. |
+| "Promote Buggy Canary" | Merges a release commit that sends 40% of ledger traffic to a canary build with a bug (`v2.15.0-rc1`). The AI fixes this one by shifting traffic off the canary, not by rolling back. |
 
 **How it helps the platform, and the judging.**
 
