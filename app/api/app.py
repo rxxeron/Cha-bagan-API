@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import time
@@ -1433,7 +1434,7 @@ def _live_watch_tick(fastapi_app: FastAPI) -> Optional[str]:
         logger.warning("live watch: query failed: %s", exc)
         return None
     threshold = (1.0 - slo.objective) * page.factor
-    firing = error_rate == error_rate and error_rate > threshold
+    firing = not math.isnan(error_rate) and error_rate > threshold
     if hasattr(container, "record_activity"):
         container.record_activity(
             {
@@ -3575,7 +3576,7 @@ def create_app(
         points = []
         def _val(k: str, ts: int) -> Optional[float]:
             v = series[k].get(ts)
-            return None if v is None or v != v else round(v, 4)
+            return None if v is None or math.isnan(v) else round(v, 4)
 
         for t in range(start, end + 1, 60):
             points.append({"t": t, "rps": _val("rps", t), "error_rate": _val("error_rate", t), "latency_ms": _val("latency_ms", t)})

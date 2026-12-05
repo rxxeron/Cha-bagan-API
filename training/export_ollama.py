@@ -7,6 +7,7 @@ attribution, and code-fixing behaviors come directly from the fine-tuned weights
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,14 @@ from unsloth import FastLanguageModel
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO_ROOT / "training" / "output"
+_SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def _safe_repo_path(p: Path) -> Path:
+    resolved = p.resolve()
+    if not resolved.is_relative_to(REPO_ROOT):
+        raise ValueError(f"Path must stay inside repository root: {resolved}")
+    return resolved
 
 
 def main() -> None:
@@ -25,25 +34,32 @@ def main() -> None:
     parser.add_argument("--quantize", type=str, default="q4_K_M")
     args = parser.parse_args()
 
-    print(f"Loading adapter from {args.adapter_dir}...", flush=True)
+    adapter_dir = _safe_repo_path(args.adapter_dir)
+    merged_dir = _safe_repo_path(args.merged_dir)
+    if not _SAFE_TOKEN_RE.match(args.ollama_name):
+        raise ValueError(f"Invalid Ollama model name: {args.ollama_name!r}")
+    if not _SAFE_TOKEN_RE.match(args.quantize):
+        raise ValueError(f"Invalid quantization spec: {args.quantize!r}")
+
+    print(f"Loading adapter from {adapter_dir}...", flush=True)
     model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=str(args.adapter_dir),
+        model_name=str(adapter_dir),
         max_seq_length=2048,
         load_in_4bit=True,
         device_map={"": 0},
     )
 
-    args.merged_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Merging LoRA weights to 16-bit safetensors -> {args.merged_dir}", flush=True)
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Merging LoRA weights to 16-bit safetensors -> {merged_dir}", flush=True)
     model.save_pretrained_merged(
-        str(args.merged_dir),
+        str(merged_dir),
         tokenizer,
         save_method="merged_16bit",
     )
 
-    modelfile = OUT_DIR / "Modelfile"
+    modelfile = _safe_repo_path(OUT_DIR / "Modelfile")
     modelfile.write_text(
-        f"FROM {args.merged_dir.resolve()}\n"
+        f"FROM {merged_dir}\n"
         "PARAMETER temperature 0.2\n"
         "PARAMETER num_ctx 4096\n",
         encoding="utf-8",

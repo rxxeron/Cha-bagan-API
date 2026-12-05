@@ -24,9 +24,17 @@ DATA_DIR = REPO_ROOT / "training" / "data"
 OUT_DIR = REPO_ROOT / "training" / "output"
 
 
+def _safe_repo_path(p: Path) -> Path:
+    resolved = p.resolve()
+    if not resolved.is_relative_to(REPO_ROOT):
+        raise ValueError(f"Path must stay inside repository root: {resolved}")
+    return resolved
+
+
 def load_jsonl(path: Path) -> List[Dict[str, Any]]:
+    safe_path = _safe_repo_path(path)
     rows: List[Dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in safe_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if line:
             rows.append(json.loads(line))
@@ -112,10 +120,11 @@ def main() -> None:
     train_ds = format_dataset(train_rows, tokenizer)
     val_ds = format_dataset(val_rows, tokenizer) if val_rows else None
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = _safe_repo_path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     sft_cfg = SFTConfig(
-        output_dir=str(args.out_dir / "checkpoints"),
+        output_dir=str(out_dir / "checkpoints"),
         dataset_text_field="text",
         max_length=args.max_seq_len,
         per_device_train_batch_size=1,

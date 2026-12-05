@@ -116,10 +116,16 @@ def build_label(incident: Incident, payload: Dict[str, Any], bundle: Dict[str, A
     attr = incident.attribution
     avail = list(payload.get("available_evidence_ids") or [])
     allowed = list(payload.get("allowed_plans") or [])
-    pick = allowed[0] if allowed else {
-        "ladder_level": "escalate", "action": "ask_operator", "target": f"Service/{incident.service}",
-        "field": "", "to_value": "",
-    }
+    pick = next(
+        iter(allowed),
+        {
+            "ladder_level": "escalate",
+            "action": "ask_operator",
+            "target": f"Service/{incident.service}",
+            "field": "",
+            "to_value": "",
+        },
+    )
     cited = [e.id for e in (attr.evidence if attr else []) if e.id in avail]
     if attr is not None and attr.change_event and attr.change_event in avail and attr.change_event not in cited:
         cited.append(attr.change_event)

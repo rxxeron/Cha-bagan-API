@@ -221,7 +221,11 @@ def enrich_thinking_via_labpc7(
 
 
 def generate_fixtures_for_seed(seed: int, out_dir: Path) -> None:
-    cmd = [sys.executable, str(REPO_ROOT / "tools" / "make_fixtures.py"), "--seed", str(seed), "--out", str(out_dir)]
+    safe_seed = int(seed)
+    if safe_seed < 0:
+        raise ValueError(f"Seed must be non-negative: {safe_seed}")
+    safe_out = out_dir.resolve()
+    cmd = [sys.executable, str(REPO_ROOT / "tools" / "make_fixtures.py"), "--seed", str(safe_seed), "--out", str(safe_out)]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -482,7 +486,10 @@ def main() -> None:
     if args.use_labpc7 and not LABPC7_AUTH:
         sys.exit("--use-labpc7 needs the LABPC7_AUTH environment variable (the key is never stored in this file)")
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = args.out_dir.resolve()
+    if not out_dir.is_relative_to(REPO_ROOT):
+        raise ValueError(f"--out-dir must stay inside repository root: {out_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
     train_rows: List[Dict[str, Any]] = []
     val_rows: List[Dict[str, Any]] = []
 
