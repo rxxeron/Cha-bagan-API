@@ -547,6 +547,14 @@ class OllamaLLMReasoningAdapter:
                     "abstained": a.abstained,
                     "evidence_ids": [e.id for e in a.evidence if e.id in avail],
                 }
+            allowed_c = [x for x in (evidence_bundle.get("allowed_plans") or []) if isinstance(x, dict)]
+            if allowed_c:
+                payload_c["allowed_plans"] = allowed_c[:7]
+                payload_c["output_rules"] = [
+                    "ladder_level, target, field and to_value must be copied from ONE entry of allowed_plans",
+                    "evidence must be a non-empty list of IDs copied from available_evidence_ids",
+                    "narrative must be 2-4 sentences: what broke, which change caused it, the fix",
+                ]
             return json.dumps(payload_c, separators=(",", ":"))
 
         services = [
@@ -663,7 +671,7 @@ class OllamaLLMReasoningAdapter:
                         "options": {
                             "temperature": self.temperature,
                             "num_ctx": self.num_ctx,
-                            "num_predict": 900,
+                            "num_predict": 2000,
                         },
                         "messages": messages,
                     }

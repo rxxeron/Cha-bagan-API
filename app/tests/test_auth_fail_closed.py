@@ -44,3 +44,40 @@ def test_signed_token_from_login_works(strict_client: TestClient) -> None:
     token = login.json().get("token") or login.json().get("access_token")
     resp = strict_client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 200, resp.text
+
+
+def test_cors_rejects_untrusted_origin_with_credentials(strict_client: TestClient) -> None:
+    resp = strict_client.options(
+        "/auth/accounts",
+        headers={
+            "Origin": "https://evil.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert resp.headers.get("access-control-allow-origin") != "*"
+    assert resp.headers.get("access-control-allow-origin") != "https://evil.example"
+
+
+def test_ha_logout_revokes_token_across_api_instances(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALLOW_HEADER_AUTH", raising=False)
+    monkeypatch.setenv("AUTH_DEMO_PASSWORD", "test-only-password")
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", "shared-ha-test-secret")
+    db_url = f"sqlite:///{(tmp_path / 'ha_auth.db').as_posix()}"
+    clock = FixedClock("2026-12-03T02:05:00+06:00")
+    api_1 = TestClient(create_app(container=build_runtime_container(db_url=db_url, clock=clock)))
+    api_2 = TestClient(create_app(container=build_runtime_container(db_url=db_url, clock=clock)))
+
+    login = api_1.post("/auth/login", json={"username": "sre-oncall", "password": "test-only-password"})
+    assert login.status_code == 200, login.text
+    token = login.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Token works on peer instance api_2 before logout
+    assert api_2.get("/auth/me", headers=headers).status_code == 200
+
+    # Logout on api_1 persists revocation to shared runtime_state
+    assert api_1.post("/auth/logout", headers=headers).status_code == 200
+
+    # Token is now rejected on BOTH api_1 and peer instance api_2
+    assert api_1.get("/auth/me", headers=headers).status_code == 401
+    assert api_2.get("/auth/me", headers=headers).status_code == 401

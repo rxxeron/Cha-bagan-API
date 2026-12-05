@@ -795,7 +795,7 @@
                   : adapters.reasoning === 'fault'
                     ? 'border-red-400/45 bg-red-500/15 text-red-200'
                     : 'border-sky-400/40 bg-sky-400/10 text-sky-200'}">
-                  {adapters.reasoning === 'llm' ? `LLM · ${adapters.llm_model || 'gemma4:e4b'}` : adapters.reasoning}
+                  {adapters.reasoning === 'llm' ? `LLM · ${adapters.llm_model || 'chabagan-ops:4b'}` : adapters.reasoning}
                 </span>
               </div>
             </div>
@@ -831,8 +831,7 @@
             <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
               <span class="text-stone-400">Engine:</span>
               {#each [
-                { label: 'Ollama · gemma4:e4b', next: { reasoning: 'llm' as const, llm_model: 'gemma4:e4b' }, active: adapters.reasoning === 'llm' && (adapters.llm_model === 'gemma4:e4b' || !adapters.llm_model) },
-                { label: 'Ollama · qwen2.5-coder:7b', next: { reasoning: 'llm' as const, llm_model: 'qwen2.5-coder:7b' }, active: adapters.reasoning === 'llm' && adapters.llm_model === 'qwen2.5-coder:7b' },
+                { label: 'Ollama · chabagan-ops:4b', next: { reasoning: 'llm' as const, llm_model: 'chabagan-ops:4b' }, active: adapters.reasoning === 'llm' && (adapters.llm_model === 'chabagan-ops:4b' || !adapters.llm_model) },
                 { label: 'Rules', next: { reasoning: 'rules' as const }, active: adapters.reasoning === 'rules' },
                 { label: 'Fault Replay', next: { reasoning: 'fault' as const }, active: adapters.reasoning === 'fault' },
               ] as opt (opt.label)}

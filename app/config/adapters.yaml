@@ -32,14 +32,11 @@ llm:
   timeout_seconds: 60
   temperature: 0.0
   num_ctx: 4096
-  think: true
-  use_system_prompt: false
-  format: ""
+  think: false
+  use_system_prompt: true
+  format: "json"
   supported_local_models:
     - chabagan-ops:4b        # fine-tuned Qwen3-4B (training/), registered by export_ollama.py
-    - gemma4:e4b
-    - gemma4:e2b
-    - qwen2.5-coder:7b
 
 stack:
   prometheus_url: http://localhost:9090

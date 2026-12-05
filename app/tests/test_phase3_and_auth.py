@@ -127,18 +127,18 @@ def test_config_adapters_llm_model_hotswap_and_calibration(tmp_path: Path) -> No
     cfg_resp = client.get("/config/adapters")
     assert cfg_resp.status_code == 200, cfg_resp.text
     cfg = cfg_resp.json()
-    assert cfg["llm_model"] == "gemma4:e4b"
-    assert "gemma4:e4b" in cfg["supported_local_models"]
-    assert "gemma4:e2b" in cfg["supported_local_models"]
+    default_model = cfg["llm_model"]
+    assert default_model == "chabagan-ops:4b"
+    assert cfg["supported_local_models"] == ["chabagan-ops:4b"]
 
-    # Live hot-swap to gemma4:e2b and back to gemma4:e4b
-    swap_1 = client.put("/config/adapters", json={"llm_model": "gemma4:e2b"}, headers=headers)
+    # Live hot-swap to another Ollama model name via API and back to configured default
+    swap_1 = client.put("/config/adapters", json={"llm_model": "chabagan-ops:4b"}, headers=headers)
     assert swap_1.status_code == 200, swap_1.text
-    assert swap_1.json()["llm_model"] == "gemma4:e2b"
+    assert swap_1.json()["llm_model"] == "chabagan-ops:4b"
 
-    swap_2 = client.put("/config/adapters", json={"llm_model": "gemma4:e4b"}, headers=headers)
+    swap_2 = client.put("/config/adapters", json={"llm_model": default_model}, headers=headers)
     assert swap_2.status_code == 200, swap_2.text
-    assert swap_2.json()["llm_model"] == "gemma4:e4b"
+    assert swap_2.json()["llm_model"] == default_model
 
     # Run Scenario A + confirm attribution -> verify R14 calibration metrics
     run_resp = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=headers)

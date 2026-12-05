@@ -1,12 +1,46 @@
-# CHA-BAGAN OPS AI
+# CHA-BAGAN OPS AI — Team Parasites
 
-**Agentic AI Incident Commander for a Service Mesh: AI Builders Hackathon 2026 Grand Finale challenge.**
-
-Primary track: **Agentic AI & Autonomous Systems** (domain: FinTech). Build window: 24 hours of development inside the 24-hour event.
+**Submitted by: Team Parasites** · **AI Builders Hackathon 2026 Grand Finale**  
+**Agentic AI Incident Commander for a Service Mesh** — Primary track: **Agentic AI & Autonomous Systems** (domain: FinTech).
 
 Build a bounded AI agent that decides whether an SLO is actually burning, attributes the failure to a specific configuration change, proposes a safe recovery action, and refuses to act when a human or a second controller already owns the outcome, under human control and code-enforced guardrails.
 
 Collect → Observe → Correlate → Attribute → Decide → Remediate → Verify → Learn
+
+## How to Run the Whole Program (Quickstart)
+
+**Prerequisites:** Python `3.11+`, Docker Desktop (for HA + live OTel stack), [Ollama](https://ollama.com) with `chabagan-ops:4b` registered (optional: `rules` mode runs with zero LLM).
+
+```powershell
+# 1. Clone & install Python dependencies
+python -m venv .venv
+.\.venv\Scripts\pip install -r app/requirements.txt
+
+# 2. Configure environment (set AUTH_DEMO_PASSWORD & AUTH_TOKEN_SECRET in .env)
+Copy-Item .env.example .env
+
+# 3. Verify local Ollama model (fine-tuned Qwen3-4B: chabagan-ops:4b)
+ollama list   # or register from training/ via: .\.venv\Scripts\python training/export_ollama.py
+
+# 4A. Run Single-Node (fastest — zero Docker required)
+$env:DATABASE_URL = "sqlite:///./data/platform.db"
+$env:AUTH_DEMO_PASSWORD = "demo"
+.\.venv\Scripts\python -m uvicorn app.api.app:app --host 0.0.0.0 --port 8000
+# Open http://localhost:8000  (sign in with username: sre-oncall, password: $env:AUTH_DEMO_PASSWORD)
+
+# 4B. OR Run the Full R17 HA + Live Observability Stack (Postgres 16 + Nginx LB + 2x API + Worker + OTel/Prom/Loki/Tempo/Grafana)
+.\app\infra\run_ha.ps1 -WithOtelStack
+.\.venv\Scripts\python tools/replay_otlp.py I --shift-to-now
+# Console: http://localhost:8080  |  Grafana: http://localhost:3000  |  Prometheus: http://localhost:9090
+# Stop anytime: .\app\infra\run_ha.ps1 -Stop
+
+# 5. Run the Full Verification Suite
+.\.venv\Scripts\python tools/check_fixtures.py
+.\.venv\Scripts\python tests/check_cases.py
+.\.venv\Scripts\pytest app/tests -v
+```
+
+---
 
 **Why the name:** in a Sylhet tea garden (*cha bagan*) the sardar runs the daily work, but the owner makes the big decisions. This challenge asks for the same thing: an AI agent that operates, inside guardrails, under human control.
 
@@ -153,8 +187,10 @@ python -m venv .venv
 # 2. Copy environment template (never commit .env)
 Copy-Item .env.example .env
 
-# 3. Pull lightweight local LLM in Ollama (4B effective model)
-ollama pull gemma4:e4b
+# 3. Verify or register our fine-tuned local Ollama model (chabagan-ops:4b)
+ollama list
+# If not yet registered locally:
+.\.venv\Scripts\python training/export_ollama.py
 
 # 4. (Optional) Rebuild Svelte 5 Incident Commander UI
 cd app/ui
@@ -228,12 +264,12 @@ keeps working after HA failover.
 **The API fails closed.** Without a valid Bearer token a caller has no permissions. `X-Actor-Role` / `X-Actor-Id`
 headers are ignored unless `ALLOW_HEADER_AUTH=1` is set, which only the automated tests do.
 
-| Username | Role | Approve | Execute | Verify | Close (human only) | Kill switch / reset | Swap adapters / SLO |
-| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `sre-oncall` | SRE on call | Yes | Yes | Yes | Yes | Yes | Yes |
-| `platform-engineer` | Platform engineer | Yes | Yes | Yes | Yes | Yes | Yes |
-| `service-owner` | Service owner | No | No | Yes | No | No (`403`) | No (`403`) |
-| `engineering-manager` | Engineering manager | Yes | No | Yes | Yes | Yes | No (`403`) |
+| Username | Role | Approve | Execute | Verify | Close (human only) | Kill switch / reset | Swap adapters | Update SLO |
+| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `sre-oncall` | SRE on call | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| `platform-engineer` | Platform engineer | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| `service-owner` | Service owner | Yes | No (`403`) | Yes | Yes | No (`403`) | No (`403`) | Yes |
+| `engineering-manager` | Engineering manager | Yes | No (`403`) | No (`403`) | Yes | Yes | No (`403`) | No (`403`) |
 
 Merging a GitOps fix PR from the UI also needs the approval code in `MERGE_APPROVAL_CODE` (server environment only;
 five wrong codes lock merging for that incident). Without it, merge on GitHub instead.
@@ -247,37 +283,40 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8000/admin/reset?seed=true
 
 ---
 
-### 5. AI Approach: what the model decides, and what code decides
+### 5. AI Approach: Deliberate Bounded Autonomy (Code Envelope + Model Reasoning)
 
-**Model:** local Ollama `gemma4:e4b` by default (`REASONING_ADAPTER=llm`), or any OpenAI-compatible endpoint from
-`.env`. A team fine-tune, `chabagan-ops:4b` (Qwen3-4B QLoRA, `training/`), can be selected by configuration; its
-`<think>` block is shown as reasoning and only the JSON after it is validated. Rules (`reasoning: rules`) are the
-fallback and the comparison baseline.
+**Model:** configured in `app/config/adapters.yaml` and `app/config/agent.yaml` to use the team's fine-tuned
+local Ollama model **`chabagan-ops:4b`** (Qwen3-4B QLoRA, `training/`), with any OpenAI-compatible endpoint
+also configurable via `.env`.
+When a reasoning model emits `<think>...</think>`, the thinking block is shown for transparency and only the JSON
+after it is validated. Deterministic rules (`reasoning: rules`) serve as the zero-latency fallback and comparison baseline.
 
-**What the model takes in:** the incident, the SLO evaluation, and the evidence bundle (metric series, proxy log
-lines, trace spans, and change events with commit message, author and timing), with untrusted text delimited.
+**Why code owns math/classification and the model operates inside a safety envelope:**
+In FinTech payment infrastructure, letting an LLM compute burn rates, invent Kubernetes patches, or self-approve
+remediations is an unacceptable failure mode. We deliberately split responsibilities:
 
-**What the model decides (load-bearing):**
-- **Which recovery action to take.** It returns a plan (rung, target, field, value, rationale). If the plan passes
-  every guardrail *and* sits inside the safety ladder that code computes for the incident (allowed rung, attributed
-  object, last known good value), the platform **adopts the model's choice and its rationale**. Otherwise it keeps
-  the rules' plan and shows the operator exactly why the model's proposal was refused.
-- **Whether the change was a mistake or a deliberate mitigation**, from the commit message, author and timing. A
-  "mitigation" reading forces human approval on every action.
-- **The operator narrative**: 2-4 sentences on what broke, which change, and the fix, plus what the evidence does
-  not show ("unknowns"). Shown on the Diagnose tab as *proposed*.
-
-**What code decides:** the SLO arithmetic and exclusions, failure classification by Envoy flag and reporter, the
-candidate ranking, severity, the safety gate chain, autonomy, and every state transition. No confidence percentage
-is shown: ranking is a heuristic order, not a probability.
+- **What code decides (deterministic, auditable, non-overridable):** SLO burn-rate arithmetic and exclusions,
+  `response_flags × reporter` failure classification, 4-source candidate ranking, blast radius & severity,
+  the allowed recovery ladder envelope, the 8-link safety gate chain, autonomy ceilings, and every state transition.
+  No confidence percentage is shown: ranking is an evidence-backed heuristic order, not a calibrated probability.
+- **What the model decides (unstructured reasoning inside the envelope):**
+  - **Change intent (`mistake` vs `mitigation`):** reads commit messages, author context, and timing to judge whether
+    a recent change was an accidental regression or a deliberate human mitigation. A `"mitigation"` reading forces
+    human approval on every action.
+  - **Recovery plan selection & rationale:** chooses among the allowed recovery ladder actions and explains why.
+    If the proposal passes every R16 guardrail and sits inside the code-computed safety envelope, the platform adopts
+    the model's choice and rationale; otherwise it keeps the rules' plan and shows the operator exactly why the
+    model's proposal was refused.
+  - **Operator narrative & unknowns:** produces a 2–4 sentence diagnosis/fix summary plus explicit evidence gaps
+    (`unknowns`), labeled *proposed* on the Diagnose tab.
 
 **Guardrails (code, outside the model):** input (prompt-injection patterns flagged as evidence, scenario Q); tool
 allowlist and schema; output (JSON schema, every cited evidence ID must exist); policy (the model cannot raise
 autonomy or skip approval); budget (steps, tool calls, tokens, actions per hour, repeated-plan loop, scenario R).
 
-**When the model is unavailable or wrong:** a circuit breaker falls back to rules, the input is preserved, and the
-incident goes to NEEDS_REVIEW with the failure visible. **Observed limitation:** on this laptop the model takes about
-20-25 s per analysis and, cold, can time out; the incident then proceeds on rules and the Agent log says so.
+**When the model is unavailable or wrong:** a circuit breaker falls back cleanly, the input is preserved, and the
+incident goes to `NEEDS_REVIEW` with the failure visible. **Observed limitation:** on a laptop GPU/CPU, local 4B
+inference takes ~15–25 s per call and can time out cold; pre-warm Ollama before live demos.
 
 **Read-only assistant ("Ask CHA-BAGAN")** answers questions from incidents, the live mesh, Git changes, the audit
 log and logs, with checked citations. It cannot act and is a convenience, not the AI integration above.

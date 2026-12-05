@@ -313,6 +313,46 @@ def _header_auth_enabled() -> bool:
     return os.environ.get("ALLOW_HEADER_AUTH", "").strip().lower() in ("1", "true", "yes")
 
 
+def _get_revoked_tokens(request: Request) -> Set[str]:
+    """Return revoked token JTIs from both local process state and shared HA store."""
+    local: Set[str] = getattr(request.app.state, "revoked_tokens", set())
+    container = getattr(request.app.state, "container", None)
+    store = _get_store(container) if container is not None else None
+    if store is None or not hasattr(store, "get_runtime_state"):
+        return local
+    try:
+        entry = store.get_runtime_state("revoked_tokens")
+        if entry is not None:
+            data, _ = entry
+            if isinstance(data, dict):
+                now = int(time.time())
+                shared = {str(jti) for jti, exp in data.items() if int(exp or 0) >= now}
+                if shared:
+                    return local | shared
+    except Exception:  # noqa: BLE001
+        pass
+    return local
+
+
+def _revoke_token(request: Request, jti: str, exp: int) -> None:
+    """Persist token revocation both locally and in shared HA runtime_state."""
+    request.app.state.revoked_tokens.add(jti)
+    container = getattr(request.app.state, "container", None)
+    store = _get_store(container) if container is not None else None
+    if store is None or not hasattr(store, "set_runtime_state"):
+        return
+    try:
+        now = int(time.time())
+        existing: Dict[str, int] = {}
+        entry = store.get_runtime_state("revoked_tokens")
+        if entry is not None and isinstance(entry[0], dict):
+            existing = {str(k): int(v or 0) for k, v in entry[0].items() if int(v or 0) >= now}
+        existing[jti] = max(int(exp or 0), now + 60)
+        store.set_runtime_state("revoked_tokens", existing)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def resolve_actor(
     request: Request,
     body_actor: Optional[str] = None,
@@ -326,7 +366,7 @@ def resolve_actor(
     """
     bearer = _extract_bearer_token(request)
     if bearer:
-        revoked: Set[str] = getattr(request.app.state, "revoked_tokens", set())
+        revoked = _get_revoked_tokens(request)
         claims = _verify_bearer_token(bearer, revoked)
         role = str(claims.get("role", ANONYMOUS_ROLE)).lower()
         actor = str(claims.get("actor_id", claims.get("sub", role)))
@@ -1475,7 +1515,12 @@ def create_app(
     api.state.tracer = tracer
     api.state.revoked_tokens: Set[str] = set()
 
-    # CORS for Vite dev server & local stack
+    # CORS for Vite dev server & local/HA stack (never combine wildcard '*' with allow_credentials=True)
+    extra_origins = [
+        o.strip()
+        for o in os.environ.get("CORS_ALLOW_ORIGINS", "").split(",")
+        if o.strip() and o.strip() != "*"
+    ]
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -1483,9 +1528,13 @@ def create_app(
             "http://127.0.0.1:5173",
             "http://localhost:8000",
             "http://127.0.0.1:8000",
+            "http://localhost:8001",
+            "http://127.0.0.1:8001",
+            "http://localhost:8002",
+            "http://127.0.0.1:8002",
             "http://localhost:8080",
             "http://127.0.0.1:8080",
-            "*",
+            *extra_origins,
         ],
         allow_credentials=True,
         allow_methods=["*"],
@@ -1703,7 +1752,7 @@ def create_app(
                 status_code=401,
                 detail="Missing Authorization: Bearer <token> header.",
             )
-        claims = _verify_bearer_token(bearer, request.app.state.revoked_tokens)
+        claims = _verify_bearer_token(bearer, _get_revoked_tokens(request))
         account = _ACCOUNTS_BY_USERNAME.get(str(claims.get("sub", "")))
         if account is None:
             raise HTTPException(status_code=401, detail="Unknown operator account in token.")
@@ -1720,10 +1769,10 @@ def create_app(
         bearer = _extract_bearer_token(request)
         if bearer:
             try:
-                claims = _verify_bearer_token(bearer, request.app.state.revoked_tokens)
+                claims = _verify_bearer_token(bearer, _get_revoked_tokens(request))
                 jti = claims.get("jti")
                 if jti:
-                    request.app.state.revoked_tokens.add(str(jti))
+                    _revoke_token(request, str(jti), int(claims.get("exp", 0)))
                 ledger_record(
                     request, category="auth", action="logout", actor=str(claims.get("actor_id", claims.get("sub", ""))),
                     role=str(claims.get("role", "")), outcome="success", summary="Operator signed out; token revoked.",
