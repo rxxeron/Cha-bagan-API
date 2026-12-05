@@ -46,80 +46,113 @@ $env:AUTH_DEMO_PASSWORD = "demo"
 
 The company in the challenge, Kolapata Pay Ltd., and every person, service and record in it are hypothetical.
 
-## Start here
+## What we built (at a glance)
 
-1. **Read the statement:** [`statement/CHA-BAGAN-OPS-AI-statement.pdf`](statement/CHA-BAGAN-OPS-AI-statement.pdf) (or the [`.docx`](statement/CHA-BAGAN-OPS-AI-statement.docx)).
-   - **Both parts are required.** Part I (Sections 1-16, Appendices A-D) and Part II (Sections 17-21). The complete build is **R1-R17** on scenarios **A-R**.
-   - Part II takes precedence where Part I calls R1-R6 the whole build.
-2. **Load a fixture:** `python starter/load_fixture.py A`
-   - See the workflow's shape: `python starter/demo.py A` (a demo, not a solution)
-3. **Follow "Your first hour"** in statement Section 4.6 and the [starter kit](starter/README.md).
-4. **Work in your own team repository.** The rules require a dedicated repository with commits made during the event. Copy `fixtures/` (or regenerate it) into your repository; do not open pull requests here.
+| | |
+|---|---|
+| **The platform** | CHA-BAGAN OPS AI (`app/`): a hexagonal Python/FastAPI incident commander with a Svelte 5 operator console. It replays the organisers' fixtures (scenarios A-R and 10 variants) **and** watches a live mesh, computes SLO burn, attributes the failure to a mesh object, field and commit, proposes a recovery plan, and refuses to act when a human or another controller owns the outcome. |
+| **The AI** | `chabagan-ops:4b`, our own QLoRA fine-tune of Qwen3-4B (`training/`), served locally by Ollama. It judges change intent, picks the recovery step inside a code-computed safety envelope and writes the operator narrative. Code-enforced guardrails sit outside the model; a deterministic `rules` adapter is the fallback and baseline. |
+| **The live system it runs against** | **Kolapata Pay** (`kolapata-pay/`): our own 8-service payment mesh with GitOps-managed Istio-style config, realistic traffic and real OTLP telemetry. See [Kolapata Pay: what it is and why it is here](#kolapata-pay-what-it-is-and-why-it-is-here). |
+| **Production shape** | Two API instances behind Nginx, a separate outbox worker, PostgreSQL 16, OTel Collector + Prometheus + Loki + Tempo + Grafana, tamper-evident audit ledger, RBAC with four roles. |
+| **Proof** | `pytest app/tests`: 110 tests (architecture, port contracts, scenarios A-R, all variants, fresh-seed independence, zero-hardcoding audit, guardrails, autonomy and plan edits, live model). `tests/check_cases.py`: every acceptance number matches. |
 
-**Everything is free and runs on your own laptops** (statement Section 1: no organizer-hosted service, simulator or paid API is required): a local open-weight model or a provider's free tier, Docker, and open-source tools only. No paid service, cloud account or real cluster is needed. Python 3.10+ runs everything in `tools/` and `starter/` with the standard library only.
+## Architecture
+
+![CHA-BAGAN OPS AI architecture](docs/architecture-diagram.svg)
+
+*Source: [`docs/architecture.mmd`](docs/architecture.mmd). Live end-to-end flow (Kolapata Pay → telemetry → agent → GitOps fix PR):*
+
+![Live flow](docs/live-flow-diagram.svg)
+
+How the pieces connect:
+
+1. **Collect.** Telemetry reaches the platform through a `MetricsQuery` / `LogQuery` / `TraceQuery` port. Three adapters, switched by config only: `fixture` (organiser fixtures), `stack` (PromQL / LogQL / TraceQL against Prometheus, Loki, Tempo) and `mesh` (the live Kolapata Pay mesh, through the same stack plus its GitOps controller's state).
+2. **Observe → Correlate → Attribute** run in the pure-stdlib domain core (`app/core/`): multi-window burn rates with config-driven exclusions, `response_flags × reporter` failure classification, trace correlation, and ranking of change candidates from four sources (git, GitOps, k8s audit, feature flags).
+3. **Decide.** The `Reasoning` port (`rules` | `llm` | `fault`) proposes; an 8-link safety chain (human recency, emergency, self-heal controller, sync window, idempotency, blast radius, autonomy, approval) and four guardrail layers decide what may happen.
+4. **Remediate.** The `Remediation` port (`simulated` | `git_pr` | `gitops`). With `gitops`, the fix is a real, field-level pull request against the mesh config repo, merged only with a human approval code.
+5. **Verify → Learn.** Recovery is measured from telemetry with a hold period (cause removed and symptom resolved are recorded separately); operator corrections feed later decisions; every step lands in the append-only audit ledger.
+
+Details: [ADRs](app/docs/adr/), [C4 diagrams](app/docs/architecture/c4-diagrams.md), [UI architecture](docs/UI_ARCHITECTURE.md), [API](docs/API.md).
+
+## Kolapata Pay: what it is and why it is here
+
+**What it is.** The statement's Kolapata Pay Ltd. is a fictional payments company whose mesh exists only as recorded fixtures. We built a running version of it, documented here as an additional fictional system (statement Section 16 allows this). The source is in [`kolapata-pay/`](kolapata-pay/README.md):
+
+| Piece | What it does |
+|---|---|
+| 8 services, `:9100-9107` | `gateway-edge` (public payment API and control UI), `payments-api`, `ledger-service`, `kyc-service`, `fx-rates-service` on the user-visible edge path; `ledger-canary`, `fx-rates-cache`, `settlement-service` off the edge, so exclusions have something real to exclude. Every payment crosses real HTTP hops with propagated trace IDs. |
+| Envoy-style behaviour | A `DestinationRule`-style connection-pool limit enforced in `payments-api`'s client side; overflow returns `503` with response flag `UO`; the canary fails with `UPE`. The same flags the fixtures use, so the same classifier works on both. |
+| Telemetry | OTLP/HTTP metrics, logs and traces to the OTel Collector (`KOLAPATA_OTLP_ENDPOINT`), Istio-style metric names. |
+| GitOps controller, `:9108` | Argo CD-style: pulls `k8s/istio-mesh.yaml` from the config repo `rxxeron/kolapata-pay` and applies it to the running services; optional self-heal; exposes sync state and history at `/gitops/state` and `/gitops/changes`. |
+| Traffic model | A realistic Bangladeshi payments day: Asia/Dhaka time-of-day curve, weekend and salary-day effects, bursts, per-merchant ticket sizes, mostly BDT. A day can be compressed into minutes for demos. |
+| Storage | Database per service (local SQLite by default; Neon Postgres, CockroachDB, Upstash Redis optional). |
+| "Deploy Bad Pool" | Opens and merges a real commit that sets `maxConnections: 2`, exactly the kind of change the brief describes. |
+
+**How it helps the platform, and the judging.**
+
+- **Detection on live data, not only replay.** The statement says *loading a fixture is not the same as detecting an incident in it*. With Kolapata Pay, CHA-BAGAN's live watcher (`LIVE_WATCH_INTERVAL_SECONDS`) finds a burning SLO in traffic nobody pre-recorded, so outcomes cannot be hard-coded.
+- **Attribution to a real commit.** The bad change is a real Git commit with an author, time and message; the controller's history links it to what was applied. The agent names the object, the field and the commit, as R2/R10 ask.
+- **Safety that is genuinely tested.** Because a real controller syncs the mesh, the "another controller owns this" and self-heal gates face real conflicts, and a human's recent change is a real commit by a person.
+- **End-to-end closure.** The fix is a real pull request, merged after human approval, applied by the controller, and verified by measuring recovery from new telemetry (R11/R12) instead of asserting it.
+- **One port swap away.** Switching `telemetry: fixture` to `mesh` and `remediation: simulated` to `gitops` runs the same core on the live system, which is the statement's "swap live" check.
+
+Run it with **Mode D** below. The recorded scenarios A-R still run fully offline without it.
+
+## Where each requirement is implemented
+
+| Requirement | Implementation | Evidence |
+|---|---|---|
+| R1 SLO, exclusions, burn | `app/core/slo.py`, `app/config/slo.yaml` | `test_part1_scenarios.py`, `tests/check_cases.py`; SLO editable live (`PUT /slo`) |
+| R2 Attribution | `app/core/attribution.py` | `test_part1_attribution_blast_radius_and_severities` |
+| R3 Blast radius, severity | `attribution.py`, `/ownership`, `/error-budget` | same; role views |
+| R4 Safety classification | `app/core/safety.py` (8-link chain) | `test_safety_gates_scenarios_f_g_h` |
+| R5 Approval, execution | `app/core/lifecycle.py`, Remediation adapters | `test_full_lifecycle_idempotent_replay…`, `test_edited_plan_is_executed…` |
+| R6 Verified closure, failed fix escalates | `lifecycle.py`, `pipeline.py` | scenario H tests |
+| R7 Collect | `app/adapters/live_telemetry.py`, `live_mesh.py`, `stack/` | `verify_collector_outage.ps1`, `/pipeline/health` |
+| R8 Observe (72 h, 4 tiers) | `slo.py`, `app/adapters/timeseries.py` | `test_burn_tier_window_eligibility…`, `test_incident_timeseries_endpoint_72h…` |
+| R9 Correlate | `fixture_telemetry.py`, `live_telemetry.py` | scenarios I-Q tests |
+| R10 Attribute (flags × reporter, 4 change sources) | `attribution.py` | `test_all_10_advanced_variants_end_to_end` |
+| R11 Remediate via GitOps | `remediation.py`, `github_gitops.py` | `test_gitops_adapter.py` |
+| R12 Verify | `pipeline.py` | `test_r12_scenario_m_…`, `test_declared_recovery_refused…` |
+| R13 / R14 Own telemetry, calibration | `/metrics`, meta-alerts, calibration endpoint | `test_config_adapters_llm_model_hotswap_and_calibration`, `test_r14_operator_correction_alters_later_decision` |
+| R15 Agent and human in the loop | `app/config/agent.yaml`, `/agent/*` | `test_global_kill_switch…`, `test_same_action_held_at_l2_and_executed_at_l3` |
+| R16 Guardrails | `safety.py`, `reasoning.py` | `test_scenario_r_all_four_guardrail_layers_reject_faults`, scenario Q |
+| R17 HA | `app/infra/`, `stack/lb/nginx.conf` | `verify_ha_chaos.ps1`, `test_ha_logout_revokes_token_across_api_instances` |
+| Hexagonal, no hard-coding | `app/core/` stdlib only | `test_architecture.py`, `test_zero_hardcoding.py`, `test_seed_independence_with_regenerated_fixtures` |
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `kolapata-pay/` | Our live 8-service Kolapata Pay mesh (OTLP metrics/logs/traces, Istio-style manifests, GitOps sync controller); drives Mode D |
-| `statement/` | The final problem statement: `.docx` and a rendered `.pdf` |
-| `fixtures/scenario-A…H.compact.json` | Part I fixtures in the shipped compact form (Appendix A.2); counts match Appendix A.3 |
-| `fixtures/corrected/` | A-H on the corrected readings of Section 17 (Part II uses these) |
-| `fixtures/advanced/scenario-I…Q.json` | Part II scenarios: 72 h of 1-minute counters, OTLP traces and logs, change events from all four sources |
-| `fixtures/advanced/variants/` | HTTP/2, ambient waypoint, missing stats, partial and full outlier ejection, latency queueing, three GitOps hazards, authorship ambiguity |
-| `fixtures/agentic/llm-faults.json` | Scenario R: faulty model outputs for your Reasoning fault adapter |
-| `tools/make_fixtures.py` | Generator for all fixtures; deterministic per `--seed` |
-| `tools/check_fixtures.py` | Checks every fixture against the statement |
-| `tools/replay_otlp.py` | Sends a scenario's or variant's traces and logs to an OpenTelemetry Collector (`--split` for the R7 fault) |
-| `tools/counters_to_openmetrics.py` | Converts 72 h counters to OpenMetrics for Prometheus backfill |
-| `starter/` | Fixture loader and configuration templates for SLOs (`slo.example.yaml`) and the agent (`agent.example.yaml`). A starting point, not a solution |
-| `stack/` | Free telemetry stack: Collector, Prometheus, Loki, Tempo, Grafana ([README](stack/README.md)) |
-| `stack/faults/` | R7 pipeline faults: second Collector replica, Collector outage script |
-| `stack/lb/` | R17 template: nginx in front of two platform API instances |
-| `diagrams/` | Editable Excalidraw sources and the render pipeline for Figures 8-11 ([README](diagrams/README.md)) |
-| `docs/FIXTURE_FORMAT.md` | Field-by-field description of every fixture |
-| `docs/API.md` | Suggested API for your platform, error handling, and model access (no organiser API is provided) |
-| `docs/SUBMISSION.md` | How to submit (team submission form) |
-| `examples/api/` | Worked request bodies from statement Section 12 |
-| `tests/` | Acceptance test cases for A-H (with corrected values) and I-R, and a checker |
-| `.env.example` | Placeholder settings for a model provider; copy to `.env`, never commit it |
+| `app/core/` | Pure-stdlib domain: SLO maths, attribution, safety chain, lifecycle, pipeline, ports |
+| `app/adapters/` | Telemetry (`fixture`, `stack`, `mesh`), reasoning (`rules`, `llm`, `fault`), remediation (`simulated`, `git_pr`, `gitops`), storage, notifications, resilience, assistant, PIR |
+| `app/api/` | FastAPI HTTP + SSE API, auth/RBAC, audit ledger, live watcher; `worker.py` outbox worker |
+| `app/ui/` | Svelte 5 operator console (command center, incident workspace, mesh map, GitOps panel, role views, audit log); built copy in `app/ui/dist/` |
+| `app/config/` | `slo.yaml`, `agent.yaml`, `adapters.yaml`: every threshold, window, budget and model name |
+| `app/infra/` | R17 HA compose file and chaos drills |
+| `app/docs/` | ADRs, C4 diagrams, 3-minute demo script |
+| `app/tests/` | 110 pytest tests |
+| `kolapata-pay/` | Our live 8-service Kolapata Pay mesh and GitOps controller (section above) |
+| `training/` | Dataset builders, QLoRA training, evaluation and Ollama export for `chabagan-ops:4b` |
+| `stack/` | OTel Collector, Prometheus, Loki, Tempo, Grafana; `stack/lb/` Nginx; `stack/faults/` R7 faults |
+| `fixtures/`, `statement/`, `tools/`, `starter/`, `tests/`, `examples/` | Organiser material: statement, fixtures A-R and variants, generator and checkers, acceptance cases |
+| `docs/` | Architecture diagrams, API, UI architecture, fixture format |
+| `.env.example` | Placeholder settings; copy to `.env`, never commit it |
 
-## Requirements and the data for each
+## Training our model (`training/`)
 
-| Requirement | Data and tools in this repository |
-|---|---|
-| R1-R6 (Part I) | `fixtures/scenario-A…H` and `fixtures/corrected/` |
-| R7 Collect | `advanced/*.json` → `tools/replay_otlp.py`; faults in `stack/faults/` |
-| R8 Observe | 72 h counters (tiers, reset, gap, latency buckets, merchant `M-1007`, `/v1/payments/payout`); `variants/latency-queueing.json` |
-| R9 Correlate | OTLP traces and logs (trace IDs, mixed attribute names, a label mismatch, orphan CLIENT spans); the stack for LogQL and TraceQL |
-| R10 Attribute | `response_flags` × `reporter` counters; variants; change events from git, gitops, k8s_audit, feature_flag |
-| R11 Remediate | `variants/gitops-revert-conflict`, `gitops-sync-window`, `gitops-flux-slow`; scenario M |
-| R12 Verify | Scenario M (cause removed, symptom persists) |
-| R13, R14 | Your platform's own telemetry; calibration on A-H (answers are in the statement) and I-Q |
-| R15 Agent and human in the loop | Any scenario; `starter/config/agent.example.yaml` (autonomy levels, approvals, kill switch) |
-| R16 Guardrails | Scenario Q (`advanced/scenario-Q.json`, prompt injection) and R (`agentic/llm-faults.json`) |
-| R17 Load balancer | `stack/lb/nginx.conf` template |
-
-Where Section 17 corrects a Part I number, the Part I fixture keeps the original value and adds an `errata` note; `fixtures/corrected/` holds the corrected version.
-
-Judges may run `tools/make_fixtures.py` with another seed and rename identifiers. **Do not hard-code outcomes for record IDs.**
-
-## Not in this repository
-
-- **A reference solution.** It is kept separate from the student material.
-- **Ground truth for calibration scoring.** It is held by the organisers. Because the generator is public, judges should use a fresh `--seed`.
-- **The official hackathon rulebook.** Section 15 of the statement gives the deliverables and submission procedure; the organisers' rulebook governs conduct and evaluation.
+`build_dataset.py` and the other `build_*.py` scripts generate instruction data from freshly seeded fixtures (so the evaluation seeds are never trained on), including security and prompt-injection refusals. `train_qlora.py` fine-tunes Qwen3-4B with QLoRA (Unsloth), `eval_model.py` and `eval_model_edge_cases.py` score any model against the rules baseline (valid JSON, invented evidence IDs, diagnosis and fix accuracy, abstention, injection resistance), and `export_ollama.py` registers the result as `chabagan-ops:4b`.
 
 ## Verifying the repository
 
-```bash
-python tools/check_fixtures.py                              # every check should PASS
-python tests/check_cases.py                                 # test cases agree with the fixtures
-python tools/make_fixtures.py --out /tmp/regen && diff -r fixtures /tmp/regen   # reproducible
+```powershell
+.\.venv\Scripts\python tools/check_fixtures.py   # organiser fixtures match the statement
+.\.venv\Scripts\python tests/check_cases.py      # our numbers match every acceptance case
+.\.venv\Scripts\pytest app/tests                 # 110 tests; add $env:RUN_LIVE_LLM_TESTS=1 to include the live model
+cd kolapata-pay; ..\.venv\Scripts\pytest tests   # Kolapata Pay mesh tests
 ```
 
-The same checks run in CI on every push (`.github/workflows/fixtures.yml`).
+CI runs lint, the architecture check and the test suite on every push (`.github/workflows/ci.yml`), plus the fixture checks (`fixtures.yml`).
 
 
 ---
@@ -135,7 +168,7 @@ Our implementation strictly separates pure domain policy from infrastructure I/O
 | Layer | Path | Responsibility |
 | --- | --- | --- |
 | **Pure Domain Core** | `app/core/` | **100% Python stdlib only** (enforced by AST test `app/tests/test_architecture.py`). Implements `models.py`, `ports.py` (9 driven + 1 driving port), `slo.py`, `attribution.py`, `safety.py`, `lifecycle.py`, and the 8-stage `pipeline.py`. |
-| **Driven Adapters** | `app/adapters/` | Config-swappable `fixture` & `live` (PromQL/LogQL/TraceQL) telemetry adapters; `rules`, `llm` (Ollama `chabagan-ops:4b` (fine-tuned Qwen3-4B) / OpenAI-compatible), and `fault` (`llm-faults.json`) reasoning adapters; `simulated` & `git_pr` remediation adapters; SQLAlchemy `sqlite` / `postgresql` Event Store + CQRS + Transactional Outbox + Idempotency store; SSE & alert notifications; `ResilientExecutor`. |
+| **Driven Adapters** | `app/adapters/` | Config-swappable `fixture`, `stack` (PromQL/LogQL/TraceQL) and `mesh` (live Kolapata Pay) telemetry adapters; `rules`, `llm` (Ollama `chabagan-ops:4b` (fine-tuned Qwen3-4B) / OpenAI-compatible), and `fault` (`llm-faults.json`) reasoning adapters; `simulated`, `git_pr` and `gitops` (real GitHub PR) remediation adapters; SQLAlchemy `sqlite` / `postgresql` Event Store + CQRS + Transactional Outbox + Idempotency store; SSE & alert notifications; `ResilientExecutor`. |
 | **Driving API & Worker** | `app/api/` | FastAPI HTTP + SSE server (`app/api/app.py`), Pydantic v2 schemas (`schemas.py`), HMAC-SHA256 RBAC sessions, Prometheus `/metrics`, and standalone Transactional Outbox & timeout worker (`python -m app.api.worker`). |
 | **Incident Commander UI** | `app/ui/` | Svelte 5 + Vite + Tailwind CSS v4 dark-obsidian console (`app/ui/dist/` served directly at `/`), featuring Operator Login Gate, interactive SVG 72h/burn-rate charts, Section 14D provenance badges, PIR Markdown export, 2-step Safety Confirm Modals, and Scenario/Variant/Judge Drawer. |
 | **HA & Chaos Infra** | `app/infra/` | R17 `docker-compose.ha.yml` (PostgreSQL 16 + Nginx 1.27 LB), `run_ha.ps1`, `verify_ha_chaos.ps1`, `verify_collector_outage.ps1`, and [app/infra/README.md](app/infra/README.md). |
@@ -227,7 +260,7 @@ docker compose -f stack/docker-compose.yml up -d
 # Replay Scenario I traces & logs shifted to current wall-clock time
 .\.venv\Scripts\python tools/replay_otlp.py I --shift-to-now
 ```
-Switch `telemetry` adapter live to `live` in the UI (`TopBar → Adapters`) or via `PUT /config/adapters`. Grafana is available at `http://localhost:3000`, Prometheus at `http://localhost:9090`.
+Switch the `telemetry` adapter to `stack` in the UI (`TopBar → Adapters`) or via `PUT /config/adapters`. Grafana is available at `http://localhost:3000`, Prometheus at `http://localhost:9090`.
 
 ---
 
@@ -317,8 +350,8 @@ allowlist and schema; output (JSON schema, every cited evidence ID must exist); 
 autonomy or skip approval); budget (steps, tool calls, tokens, actions per hour, repeated-plan loop, scenario R).
 
 **When the model is unavailable or wrong:** a circuit breaker falls back cleanly, the input is preserved, and the
-incident goes to `NEEDS_REVIEW` with the failure visible. **Observed limitation:** on a laptop GPU/CPU, local 4B
-inference takes ~15–25 s per call and can time out cold; pre-warm Ollama before live demos.
+incident goes to `NEEDS_REVIEW` with the failure visible. **Observed limitation:** on a laptop, a warm local 4B call took 6–10 s per scenario in our last run and
+can take 20 s or more cold; pre-warm Ollama before live demos.
 
 **Read-only assistant ("Ask CHA-BAGAN")** answers questions from incidents, the live mesh, Git changes, the audit
 log and logs, with checked citations. It cannot act and is a convenience, not the AI integration above.
@@ -369,4 +402,4 @@ diagnosis and fix accuracy, blind-spot abstention, prompt-injection resistance) 
     every incident with counters (Part II, live mesh) must have recovery measured before closure.
   - Scenario N's fixture has latency data for one route, so the blast radius names one route.
   - The live demo needs network access (GitHub, the cloud databases); recorded scenarios A-R run offline.
-  - Model latency on a laptop is 20-25 s per analysis.
+  - Model latency on a laptop is about 6-10 s per analysis when warm, 20 s or more cold.
