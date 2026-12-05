@@ -3,6 +3,7 @@
   import type { AdapterConfig, IncidentDetail } from '../lib/types';
   import { formatBST, formatNum } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
+  import StepInsight from './StepInsight.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -209,6 +210,7 @@
               {/if}
             </div>
           {/if}
+          <StepInsight {incident} {step} />
           {#if step.reasoning_summary || step.model_thinking || step.model_output}
             <div class="mt-2 space-y-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-2.5">
               {#if step.reasoning_summary}

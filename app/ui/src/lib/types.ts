@@ -226,6 +226,7 @@ export interface Attribution {
   change_timestamp?: string | null;
   change_message?: string | null;
   mechanism?: string | null;
+  discriminator?: string | null;
   response_flags?: string | null;
   reporter?: string | null;
   narrative?: string | null;
@@ -267,6 +268,9 @@ export interface RecoveryAction {
   executed_at?: string | null;
   outcome?: string | null;
   replayed_count?: number;
+  parameters?: Record<string, unknown>;
+  evidence_ids?: string[];
+  compensation_action?: string;
 }
 
 export interface RecoveryPlan {
@@ -282,6 +286,10 @@ export interface RecoveryPlan {
   rejected_by?: string | null;
   rejection_reason?: string | null;
   provenance?: ProvenanceLabel;
+  rationale?: string;
+  created_by?: string;
+  edited_by?: string | null;
+  edit_notes?: string[];
 }
 
 export interface VerificationRecord {
