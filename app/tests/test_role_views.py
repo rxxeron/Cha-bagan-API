@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+
 from pathlib import Path
 
 import pytest
@@ -38,7 +40,8 @@ def test_budget_shares_add_up_and_name_the_biggest_spender(client: TestClient) -
 
 
 def test_service_owner_profile_names_owned_team(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AUTH_DEMO_PASSWORD", "pw-for-test")
-    resp = client.post("/auth/login", json={"username": "service-owner", "password": "pw-for-test"})
+    demo_credential = secrets.token_urlsafe(16)
+    monkeypatch.setenv("AUTH_DEMO_PASSWORD", demo_credential)
+    resp = client.post("/auth/login", json={"username": "service-owner", "password": demo_credential})
     assert resp.status_code == 200, resp.text
     assert resp.json()["user"]["owns_team"] == "TEAM-PAYMENTS"
