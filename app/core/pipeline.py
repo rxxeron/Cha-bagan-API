@@ -68,7 +68,6 @@ from app.core.safety import (
     PromptInjectionDetector,
     assess_blast_radius,
     assign_severity,
-    propose_ladder_actions,
     propose_ladder_options,
 )
 from app.core.slo import SloEngine, compute_counter_deltas
