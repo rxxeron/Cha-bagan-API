@@ -393,6 +393,9 @@ export interface PlanOption {
   extra_fields: number;
   summary: string;
   chosen: boolean;
+  idempotency_key?: string;
+  parameters?: Record<string, unknown>;
+  compensation_action?: string | null;
 }
 
 export interface PlanOptions {
