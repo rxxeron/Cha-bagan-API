@@ -483,6 +483,20 @@ class IncidentLifecycleManager:
                 context={"current_status": inc.status.value},
             )
 
+        # Do not ask for approval again for work that is already done: if every requested action's
+        # idempotency key already ran successfully, the executed plan is still the current plan.
+        requested_keys = {str(raw.get("idempotency_key", "")).strip() for raw in actions}
+        if requested_keys and "" not in requested_keys and all(
+            inc.executed_idempotency_keys.get(k, {}).get("succeeded") for k in requested_keys
+        ):
+            for existing in reversed(inc.plans):
+                if existing.status == "EXECUTED" and requested_keys <= {a.idempotency_key for a in existing.actions}:
+                    if inc.plans[-1] is not existing:
+                        inc.plans.remove(existing)
+                        inc.plans.append(existing)
+                        self._store.save_incident(inc)
+                    return existing
+
         built_actions: List[RecoveryAction] = []
         for idx, raw in enumerate(actions, start=1):
             try:
@@ -701,6 +715,10 @@ class IncidentLifecycleManager:
 
         now_iso = self._clock.now_iso()
 
+        if decision_norm == "approve" and plan.status == "APPROVED" and not action_id:
+            # Approving twice is a no-op: one decision, one audit record.
+            return inc
+
         if decision_norm == "approve":
             if action_id:
                 act = next((a for a in plan.actions if a.id == action_id), None)
@@ -738,6 +756,10 @@ class IncidentLifecycleManager:
                         updated_gates.append(g)
                 plan.safety_gates = updated_gates
 
+            if plan.status == "APPROVED" and inc.status in (IncidentStatus.ESCALATED, IncidentStatus.PLANNING):
+                # A human approved the plan: the incident is no longer escalated, it is ready to execute.
+                validate_transition(inc.status, IncidentStatus.AWAITING_APPROVAL)
+                inc.status = IncidentStatus.AWAITING_APPROVAL
             self.record_audit(
                 inc,
                 AuditEventType.APPROVAL_GRANTED,
@@ -830,7 +852,38 @@ class IncidentLifecycleManager:
         # STEP 3: Idempotency replay check (HTTP 200, side effect NOT applied twice!)
         if idempotency_key in inc.executed_idempotency_keys and not dry_run:
             prior = inc.executed_idempotency_keys[idempotency_key]
+            still_applied = getattr(self._remediation, "still_applied", None)
+            if prior.get("succeeded", True) and callable(still_applied) and still_applied(action) is False:
+                # The fix did land once, but a later change undid it: replaying "done" would be a lie.
+                self.record_audit(
+                    inc,
+                    AuditEventType.ACTION_REPLAYED,
+                    actor,
+                    f"Replay refused for {action.id}: its fix ({prior.get('pr_url') or 'earlier change'}) was undone "
+                    "by a later change. Re-run diagnosis to target the new commit.",
+                    entity_id=action.id,
+                    details={"idempotency_key": idempotency_key, "regressed": True},
+                )
+                self._store.save_incident(inc)
+                raise DomainError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    "This fix was already applied once, but a later change undid it",
+                    detail="Re-run diagnosis (2 · Diagnose) so the plan targets the newest commit, then approve the new plan.",
+                    context={"idempotency_key": idempotency_key, "prior_pr": prior.get("pr_url")},
+                )
             action.replayed_count += 1
+            if prior.get("succeeded", True) and not action.executed:
+                # Same side effect already happened under an earlier plan: this plan is done too.
+                action.executed = True
+                action.executed_at = self._clock.now_iso()
+                action.execution_result = dict(prior)
+                plan.status = "EXECUTED"
+                if inc.status in (IncidentStatus.PLANNING, IncidentStatus.AWAITING_APPROVAL, IncidentStatus.ESCALATED, IncidentStatus.EXECUTING):
+                    try:
+                        validate_transition(inc.status, IncidentStatus.VERIFYING)
+                        inc.status = IncidentStatus.VERIFYING
+                    except DomainError:
+                        pass
             self.record_audit(
                 inc,
                 AuditEventType.ACTION_REPLAYED,

@@ -44,6 +44,10 @@ LEDGER_CANARY_URL = os.environ.get("LEDGER_CANARY_URL", "http://127.0.0.1:9105")
 # The connection-pool breaker is client-side: it lives in the caller's sidecar (payments-api).
 POOL_RULE_NAME = os.environ.get("GITOPS_POOL_RULE", "ledger-service")
 CANARY_ROUTE_NAME = os.environ.get("GITOPS_CANARY_ROUTE", "ledger-routing")
+CANARY_BUILD_LABEL = os.environ.get("GITOPS_CANARY_BUILD_LABEL", "canary-build")
+# Emulates a build with a bug in it: the canary pod running one of these builds fails most requests.
+BUGGY_BUILDS = {b.strip() for b in os.environ.get("KOLAPATA_BUGGY_BUILDS", "v2.15.0-rc1").split(",") if b.strip()}
+BUGGY_FAIL_RATE = float(os.environ.get("KOLAPATA_BUGGY_FAIL_RATE", "0.85"))
 CANARY_HOST_PREFIX = os.environ.get("GITOPS_CANARY_HOST_PREFIX", "ledger-canary")
 
 
@@ -171,6 +175,9 @@ def parse_manifest(text: str) -> Dict[str, Any]:
             if "baseEjectionTime" in outlier:
                 desired["outlier_base_ejection_s"] = _seconds(outlier["baseEjectionTime"])
         elif kind == "VirtualService" and name == CANARY_ROUTE_NAME:
+            build = ((doc.get("metadata") or {}).get("labels") or {}).get(CANARY_BUILD_LABEL)
+            if build:
+                desired["canary_build"] = str(build)
             for route in spec.get("http") or []:
                 for dest in route.get("route") or []:
                     host = str((dest.get("destination") or {}).get("host", ""))
@@ -198,6 +205,9 @@ def _objects(text: str) -> Dict[tuple, Dict[str, Any]]:
         key = (str(doc.get("kind", "")), str((doc.get("metadata") or {}).get("name", "")))
         leaves: Dict[str, Any] = {}
         _flatten("", doc.get("spec") or {}, leaves)
+        labels = (doc.get("metadata") or {}).get("labels") or {}
+        if isinstance(labels, dict):
+            _flatten("metadata.labels", labels, leaves)
         objs[key] = leaves
     return objs
 
@@ -266,6 +276,11 @@ def _apply(client: httpx.Client, desired: Dict[str, Any], revision: str) -> Dict
             body[key] = desired[key]
     resp = client.post(f"{PAYMENTS_API_URL}/admin/config", json=body)
     resp.raise_for_status()
+    if "canary_build" in desired:
+        build = desired["canary_build"]
+        canary = {"build_version": build, "git_revision": revision[:7], "fail_rate": BUGGY_FAIL_RATE if build in BUGGY_BUILDS else 0.0}
+        client.post(f"{LEDGER_CANARY_URL}/admin/config", json=canary).raise_for_status()
+        body["canary_build"] = build
     return body
 
 

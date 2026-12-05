@@ -1049,6 +1049,17 @@ async def gateway_chaos_outlier() -> Dict[str, Any]:
     return r.json()
 
 
+@app.post("/mesh/chaos/canary-release")
+async def gateway_chaos_canary_release() -> Dict[str, Any]:
+    """Bad release through Git: a buggy canary build is promoted to 40% of ledger traffic."""
+    if not gitops_deploy.enabled():
+        return {"error": "Git deploys are disabled (set GITHUB_TOKEN)."}
+    if not gitops_deploy.STATE.active:
+        rt.traffic_rps = 12
+        _spawn(gitops_deploy.run_bad_deploy(fault="canary"))
+    return gitops_deploy.STATE.snapshot()
+
+
 @app.post("/mesh/chaos/canary-fail")
 async def gateway_chaos_canary() -> Dict[str, Any]:
     assert rt.client is not None
@@ -1203,6 +1214,9 @@ async def gateway_ui() -> str:
             </button>
             <button onclick="callChaos('/mesh/chaos/outlier')" class="rounded-lg border border-red-500/45 bg-red-500/15 px-3 py-2 font-mono text-[11px] font-bold text-red-200 hover:bg-red-500/25">
               💥 Deploy Bad Outlier Rule (5→1)
+            </button>
+            <button onclick="callChaos('/mesh/chaos/canary-release')" class="rounded-lg border border-red-500/45 bg-red-500/15 px-3 py-2 font-mono text-[11px] font-bold text-red-200 hover:bg-red-500/25">
+              💥 Promote Buggy Canary (5%→40%)
             </button>
             <button onclick="callChaos('/mesh/chaos/canary-fail')" class="rounded-lg border border-amber-400/45 bg-amber-400/15 px-3 py-2 font-mono text-[11px] font-bold text-amber-200 hover:bg-amber-400/25">
               🐤 Break Canary (:9105)

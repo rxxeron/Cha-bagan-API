@@ -88,28 +88,66 @@ def patch_yaml_field(
     if parts and parts[0] not in ("spec", "metadata"):
         parts = ["spec", *parts]
 
+    # A segment may index a list item: "route[1]" is the second "- " entry under "route:".
+    steps: List[Tuple[str, Optional[int]]] = []
+    for part in parts:
+        m_idx = re.match(r"^(.*?)\[(\d+)\]$", part)
+        steps.append((m_idx.group(1), int(m_idx.group(2))) if m_idx else (part, None))
+
     cursor_lo, cursor_hi, parent_indent = lo, hi, -1
-    for depth, key in enumerate(parts):
+    item_line: Optional[int] = None  # first line of the list item being searched, if any
+    for depth, (key, index) in enumerate(steps):
         found: Optional[int] = None
         for j in range(cursor_lo, cursor_hi):
             raw = lines[j].rstrip("\r\n")
             if not raw.strip() or raw.lstrip().startswith("#"):
                 continue
             ind = _indent(raw)
-            if ind <= parent_indent:
+            if ind <= parent_indent and j != item_line:
                 break
-            if re.match(rf"^\s*{re.escape(key)}:(\s|$)", raw):
+            if re.match(rf"^\s*(?:-\s+)?{re.escape(key)}:(\s|$)", raw):
                 if found is not None:
                     raise YamlPatchError(f"field segment '{key}' is ambiguous in {kind}/{name}")
                 found = j
         if found is None:
             raise YamlPatchError(f"field '{dotted_field}' not found in {kind}/{name}")
         found_indent = _indent(lines[found])
-        if depth == len(parts) - 1:
+        if lines[found].lstrip().startswith("- "):
+            found_indent += 2  # keys of a list item sit after its "- "
+        item_line = None
+        if index is not None:
+            if depth == len(steps) - 1:
+                raise YamlPatchError(f"field '{dotted_field}' is not a scalar in {kind}/{name}")
+            items: List[int] = []
+            item_indent: Optional[int] = None
+            end = cursor_hi
+            for j in range(found + 1, cursor_hi):
+                raw = lines[j].rstrip("\r\n")
+                if not raw.strip() or raw.lstrip().startswith("#"):
+                    continue
+                ind = _indent(raw)
+                is_item = raw.lstrip().startswith("- ")
+                if item_indent is None:
+                    if not is_item:
+                        break
+                    item_indent = ind
+                if ind < item_indent or (ind == item_indent and not is_item):
+                    end = j
+                    break
+                if is_item and ind == item_indent:
+                    items.append(j)
+            if index >= len(items):
+                raise YamlPatchError(f"field '{dotted_field}' not found in {kind}/{name}")
+            start_item = items[index]
+            stop_item = items[index + 1] if index + 1 < len(items) else end
+            cursor_lo, cursor_hi, parent_indent = start_item, stop_item, _indent(lines[start_item])
+            item_line = start_item
+            continue
+        if depth == len(steps) - 1:
             raw = lines[found]
             ending = raw[len(raw.rstrip("\r\n")):]
             body = raw.rstrip("\r\n")
-            m = re.match(rf"^(\s*{re.escape(key)}:\s*)([^#]*?)(\s*#.*)?$", body)
+            m = re.match(rf"^(\s*(?:-\s+)?{re.escape(key)}:\s*)([^#]*?)(\s*#.*)?$", body)
             if not m or not m.group(2).strip():
                 raise YamlPatchError(f"field '{dotted_field}' is not a scalar in {kind}/{name}")
             old_value = m.group(2).strip()
@@ -198,6 +236,22 @@ class GitHubPullRequestRemediationAdapter:
             return None
         kind, name = target.split("/", 1)
         return kind, name
+
+    def still_applied(self, action: RecoveryAction) -> Optional[bool]:
+        """Is this action's fix still what the manifest says on the base branch? None if unknown."""
+        split = self._split_target(action.target)
+        field = str(action.parameters.get("field", ""))
+        want = str(action.parameters.get("to_value", ""))
+        if not split or not field or not want or not os.environ.get("GITHUB_TOKEN"):
+            return None
+        try:
+            resp = self._call("GET", f"/repos/{self.repo}/contents/{self.manifest_path}", params={"ref": self.base_branch})
+            resp.raise_for_status()
+            text = base64.b64decode(resp.json()["content"]).decode("utf-8")
+            _, current = patch_yaml_field(text, split[0], split[1], field, want)
+        except (httpx.HTTPError, KeyError, ValueError, YamlPatchError, RuntimeError):
+            return None
+        return current == want
 
     def _existing_pr(self, branch: str) -> Optional[Dict[str, Any]]:
         owner = self.repo.split("/")[0]
@@ -299,13 +353,24 @@ class GitHubPullRequestRemediationAdapter:
             current = base64.b64decode(file_json["content"]).decode("utf-8")
             if not action.dry_run:
                 self._emit(inc_id, "read", f"Read {self.manifest_path} from {self.repo}@{self.base_branch} ({len(current.splitlines())} lines).")
+            # The primary field, then any extra fields the same fix must change (e.g. both route weights).
+            edits = [(field, new_value)] + [
+                (str(p.get("field", "")), str(p.get("to_value", "")))
+                for p in (action.parameters.get("patches") or [])
+                if isinstance(p, dict) and p.get("field") and str(p.get("to_value", "")) != ""
+            ]
+            patched = current
+            olds: List[str] = []
             try:
-                patched, old_value = patch_yaml_field(current, kind, name, field, new_value)
+                for edit_field, edit_value in edits:
+                    patched, prior = patch_yaml_field(patched, kind, name, edit_field, edit_value)
+                    olds.append(prior)
             except YamlPatchError as exc:
                 if not action.dry_run:
                     self._emit(inc_id, "write", f"Could not patch the manifest: {exc}", status="error")
                 return self._failure(action, f"Cannot build GitOps patch: {exc}")
-            if old_value == new_value:
+            old_value = olds[0]
+            if all(o == v for o, (_, v) in zip(olds, edits)):
                 return RemediationResult(
                     action_id=action.id,
                     idempotency_key=action.idempotency_key,
@@ -315,7 +380,10 @@ class GitHubPullRequestRemediationAdapter:
                     details={"adapter": "gitops", "repo": self.repo, "no_op": True},
                     provenance="implemented",
                 )
-            diff = f"--- a/{self.manifest_path}\n+++ b/{self.manifest_path}\n- {field}: {old_value}\n+ {field}: {new_value}"
+            diff = f"--- a/{self.manifest_path}\n+++ b/{self.manifest_path}\n" + "\n".join(
+                f"- {f}: {o}\n+ {f}: {v}" for o, (f, v) in zip(olds, edits) if o != v
+            )
+            extra_note = f" (+{len(edits) - 1} more field{'s' if len(edits) > 2 else ''})" if len(edits) > 1 else ""
             if action.dry_run:
                 return RemediationResult(
                     action_id=action.id,
@@ -328,7 +396,7 @@ class GitHubPullRequestRemediationAdapter:
                 )
             self._emit(
                 inc_id, "write",
-                f"Wrote the fix in {self.manifest_path}: {kind}/{name} {field} {old_value} -> {new_value}.",
+                f"Wrote the fix in {self.manifest_path}: {kind}/{name} {field} {old_value} -> {new_value}{extra_note}.",
                 code=diff, file=self.manifest_path,
             )
 
@@ -341,7 +409,7 @@ class GitHubPullRequestRemediationAdapter:
             self._emit(inc_id, "branch", f"Created branch {branch} from {self.base_branch} ({base_sha[:7]}).")
 
             commit_message = (
-                f"fix(mesh): set {kind}/{name} {field} {old_value} -> {new_value}\n\n"
+                f"fix(mesh): {action.action.replace('_', ' ')}: {kind}/{name} {field} {old_value} -> {new_value}{extra_note}\n\n"
                 f"Incident: {ctx.get('incident_id', 'unknown')}\nIdempotency-Key: {action.idempotency_key}"
             )
             put_resp = self._call(
@@ -362,7 +430,7 @@ class GitHubPullRequestRemediationAdapter:
                 "POST",
                 f"/repos/{self.repo}/pulls",
                 json={
-                    "title": f"[CHA-BAGAN] {kind}/{name}: {field} {old_value} -> {new_value}",
+                    "title": f"[CHA-BAGAN] {action.action.replace('_', ' ')}: {kind}/{name} {field} {old_value} -> {new_value}{extra_note}",
                     "head": branch,
                     "base": self.base_branch,
                     "body": self._pr_body(action, kind, name, field, old_value, new_value, ctx),

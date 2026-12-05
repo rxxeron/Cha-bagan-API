@@ -109,6 +109,7 @@ class ResponseFlagClassifier:
         flag_reporter_counts: Counter[Tuple[str, str]] = Counter()
         upstream_targets: Counter[str] = Counter()
         crashed_pods: Counter[str] = Counter()
+        dest_5xx: Counter[str] = Counter()  # server-side 5xx per destination, over the window
         overflow_logs = 0
         controller_contention_logs = 0
         timeout_logs = 0
@@ -204,6 +205,8 @@ class ResponseFlagClassifier:
                         dest = cs.labels.get("destination_service", "")
                         if dest:
                             upstream_targets[dest] += 1
+                        if dest and reporter == "destination" and flag_key == "5xx":
+                            dest_5xx[dest] += int(vals[-1] - vals[0])
                         if reporter == "waypoint":
                             waypoint_name = cs.labels.get("waypoint", f"{dest}-waypoint" if dest else "waypoint")
 
@@ -255,6 +258,29 @@ class ResponseFlagClassifier:
                             target_service=slo_eval.service,
                             confidence=0.92,
                         )
+
+        # 6b. A failing canary seen on live traffic: the canary destination itself returns the 5xx
+        # (no proxy flag), and its errors account for a large share of what the service returns.
+        canary_dests = [d for d in dest_5xx if "canary" in d.lower()]
+        if canary_dests:
+            top_canary = max(canary_dests, key=lambda d: dest_5xx[d])
+            canary_errors = dest_5xx[top_canary]
+            service_errors = dest_5xx.get(slo_eval.service, 0) if slo_eval else 0
+            proxy_flagged = sum(v for (f, _), v in flag_reporter_counts.items() if f in ("UO", "UH", "UT", "UC"))
+            if canary_errors > 0 and canary_errors >= 0.5 * max(1, service_errors) and canary_errors > proxy_flagged:
+                return SignalClassification(
+                    mechanism="canary_failure",
+                    primary_flag="canary",
+                    reporter_pattern="destination 5xx on the canary only",
+                    discriminator=(
+                        f"{top_canary} returned {canary_errors} server errors in the window, "
+                        f"{canary_errors / max(1, service_errors):.0%} of the {service_errors} errors "
+                        f"{slo_eval.service if slo_eval else 'the service'} returned; stable destinations are healthy "
+                        "and no proxy overflow/ejection flags explain them"
+                    ),
+                    target_service=top_canary,
+                    confidence=0.9,
+                )
 
         # 7. Check mesh-local rate limit shedding (Scenario C)
         if slo_eval and slo_eval.exclusions:
@@ -549,6 +575,64 @@ class AttributionEngine:
 
         # Non-change structural attributions (Canary B, Mesh Shed C, Single Pod E, Latency N, Upstream App L)
         if classification.mechanism == "canary_failure":
+            # A canary promoted through Git: the latest commit that raised a route weight is the cause.
+            promotions = []
+            for ch in changes:
+                if ch.object_kind != "VirtualService" or not ch.field.endswith("weight"):
+                    continue
+                try:
+                    raised = float(ch.current_value) > float(ch.previous_value or 0)
+                except ValueError:
+                    continue
+                if raised:
+                    promotions.append(ch)
+            if promotions:
+                cause = max(promotions, key=lambda c: c.timestamp)
+                same_commit = [c for c in changes if c.commit_sha and c.commit_sha == cause.commit_sha
+                               and (c.object_kind, c.object_name) == (cause.object_kind, cause.object_name)]
+                change_ev = EvidenceRef(
+                    id=cause.id or cause.commit_sha,
+                    kind="change",
+                    summary=f"[{cause.source}] {cause.object_kind}/{cause.object_name}: "
+                    + ", ".join(f"{c.field} {c.previous_value or '(none)'}->{c.current_value}" for c in same_commit),
+                    source=cause.source,
+                    timestamp=cause.timestamp,
+                )
+                return Attribution(
+                    object_kind=cause.object_kind,
+                    object_name=cause.object_name,
+                    field=cause.field,
+                    previous_value=cause.previous_value,
+                    current_value=cause.current_value,
+                    change_event=cause.commit_sha or cause.id,
+                    mechanism=classification.mechanism,
+                    discriminator=f"{classification.discriminator}; commit {cause.commit_sha} raised the canary share "
+                    f"{cause.previous_value}% -> {cause.current_value}%",
+                    confidence=classification.confidence,
+                    evidence=list(evidence_refs) + [change_ev],
+                    candidates=[
+                        AttributionCandidate(
+                            rank=i,
+                            object_kind=c.object_kind,
+                            object_name=c.object_name,
+                            field=c.field,
+                            previous_value=c.previous_value,
+                            current_value=c.current_value,
+                            change_event_id=c.commit_sha or c.id,
+                            mechanism=classification.mechanism,
+                            discriminator=f"changed in the same commit {c.commit_sha}",
+                            confidence=classification.confidence,
+                            evidence=[change_ev],
+                        )
+                        for i, c in enumerate(same_commit, start=1)
+                    ],
+                    ruled_out=[
+                        "stable destination: no server errors in the window",
+                        "connection pool / outlier ejection: no UO/UH proxy flags explain the errors",
+                    ],
+                    sources_searched=sources_searched,
+                    missing_evidence=missing_evidence,
+                )
             return Attribution(
                 object_kind="CanaryRoute",
                 object_name=f"{service}-canary",

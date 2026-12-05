@@ -38,6 +38,7 @@ from app.core.models import (
     IncidentStatus,
     LogLine,
     MetricSeries,
+    RecoveryLadderLevel,
     RecoveryPlan,
     RemediationResult,
     RequestObservation,
@@ -67,7 +68,7 @@ from app.core.safety import (
     PromptInjectionDetector,
     assess_blast_radius,
     assign_severity,
-    propose_ladder_actions,
+    propose_ladder_options,
 )
 from app.core.slo import SloEngine, compute_counter_deltas
 
@@ -700,8 +701,9 @@ class IncidentPipeline(IncidentCommandPort):
                         "target": a.target,
                         "field": str(a.parameters.get("field", "")),
                         "to_value": str(a.parameters.get("to_value", "")),
+                        "when_to_choose": str(a.parameters.get("option_summary", "")),
                     }
-                    for a in propose_ladder_actions(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
+                    for a in propose_ladder_options(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
                 ],
             }
             self._event_bus.emit_activity(
@@ -820,8 +822,34 @@ class IncidentPipeline(IncidentCommandPort):
                 return
 
         # Safety envelope: the recovery ladder computed by code. The model chooses inside it.
-        actions = propose_ladder_actions(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
-        actions, ai_decision = reconcile_model_plan(model_plan, actions, inc.attribution)
+        options = propose_ladder_options(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
+        actions, ai_decision = reconcile_model_plan(model_plan, options, inc.attribution)
+        if len(options) > 1:
+            # Alternatives, not steps: the plan carries the one chosen fix; the rest are recorded with why.
+            chosen = actions[0]
+            adopted_model = bool(ai_decision and ai_decision.get("status") == "adopted")
+            inc.metadata["plan_options"] = {
+                "chosen_by": (model_name or "model") if adopted_model else "safety ladder (safest first)",
+                "why": (
+                    str((ai_decision or {}).get("rationale", ""))[:600]
+                    if adopted_model
+                    else str(chosen.parameters.get("option_summary", ""))
+                ),
+                "options": [
+                    {
+                        "ladder_level": o.ladder_level.value,
+                        "action": o.action,
+                        "target": o.target,
+                        "field": str(o.parameters.get("field", "")),
+                        "to_value": str(o.parameters.get("to_value", "")),
+                        "extra_fields": len(o.parameters.get("patches") or []),
+                        "summary": str(o.parameters.get("option_summary", "")),
+                        "chosen": o is chosen,
+                    }
+                    for o in options
+                ],
+            }
+            actions = [chosen]
         if model_plan is not None:
             unknowns = model_plan.get("unknowns")
             intent = str(model_plan.get("change_intent", "")).strip().lower()
@@ -898,6 +926,26 @@ class IncidentPipeline(IncidentCommandPort):
             output_summary=f"plan={plan.id}, actions={[a.action for a in plan.actions]}, status={plan.status}",
             tool_calls=1,
         )
+        if (
+            len(options) > 1
+            and plan.actions
+            and plan.actions[0].ladder_level == RecoveryLadderLevel.ESCALATE
+            and inc.status not in (IncidentStatus.ESCALATED, IncidentStatus.RESOLVED, IncidentStatus.DISMISSED)
+        ):
+            # The AI chose not to change anything: hand the incident to a human instead of executing.
+            self._lifecycle.record_approval(
+                incident_id=inc.id,
+                actor=ctx.actor,
+                decision="escalate",
+                plan_id=plan.id,
+                reason=str(plan.actions[0].parameters.get("reason", "AI chose to escalate to the owning team")),
+                role="operator",
+            )
+            reloaded = self._store.get_incident(inc.id)
+            if reloaded is not None:
+                ctx.incident = reloaded
+                inc = reloaded
+            return
 
     def _stage_6_remediate(self, ctx: PipelineContext) -> None:
         assert ctx.incident is not None
