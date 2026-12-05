@@ -551,7 +551,32 @@ export interface GitopsCheck {
   url?: string;
 }
 
+export interface GitopsFileDiff {
+  filename?: string;
+  status?: string;
+  additions?: number;
+  deletions?: number;
+  patch?: string;
+}
+
+export interface GitopsCommitInfo {
+  sha?: string;
+  message?: string;
+  author?: string;
+  date?: string;
+  html_url?: string;
+  files?: GitopsFileDiff[];
+  error?: string;
+}
+
 export interface GitopsActionStatus {
+  agent_diff?: string;
+  agent_commit_sha?: string;
+  fix_commits?: GitopsCommitInfo[];
+  fix_files?: GitopsFileDiff[];
+  cause?: GitopsCommitInfo;
+  code_error?: string;
+  head_sha?: string;
   plan_id: string;
   action_id: string;
   repo: string;

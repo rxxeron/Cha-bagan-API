@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { api, type GitopsActionStatus } from '../lib/api';
+  import DiffView from './DiffView.svelte';
 
   interface Props {
     incidentId: string;
@@ -46,6 +47,22 @@
   onDestroy(() => {
     if (timer) clearInterval(timer);
   });
+
+  type Step = { label: string; detail: string; done: boolean };
+
+  function steps(item: GitopsActionStatus): Step[] {
+    const fixSha = item.fix_commits?.[item.fix_commits.length - 1]?.sha ?? item.agent_commit_sha ?? item.head_sha;
+    return [
+      { label: 'Found the bad change', detail: item.cause?.sha ? `${item.cause.sha.slice(0, 7)} by ${item.cause.author ?? 'unknown'}` : 'from attribution', done: Boolean(item.cause?.sha) },
+      { label: 'Wrote the fix', detail: 'field-level patch of the mesh manifest', done: Boolean(item.fix_files?.length || item.agent_diff) },
+      { label: 'Pushed a branch', detail: item.branch, done: Boolean(fixSha) },
+      { label: 'Committed', detail: fixSha ? fixSha.slice(0, 7) : '—', done: Boolean(fixSha) },
+      { label: 'Opened the PR', detail: item.pr_number ? `#${item.pr_number}` : '—', done: Boolean(item.pr_number) },
+      { label: 'Checks passed', detail: `${(item.checks ?? []).length} required`, done: Boolean(item.checks_passed) },
+      { label: 'Human merged', detail: item.merged_by ?? '—', done: Boolean(item.merged) },
+      { label: 'Controller applied it', detail: item.controller?.synced_revision?.slice(0, 7) ?? '—', done: Boolean(item.sync_confirmed) },
+    ];
+  }
 
   async function merge(item: GitopsActionStatus) {
     if (!code.trim()) {
@@ -117,6 +134,54 @@
             </span>
           </div>
           {#if item.title}<p class="text-stone-200">{item.title}</p>{/if}
+
+          <ol class="grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="What the agent did">
+            {#each steps(item) as step, i (step.label)}
+              <li class="rounded-lg border px-2 py-1.5 {step.done ? 'border-emerald-400/35 bg-emerald-400/5' : 'border-white/10'}">
+                <p class="font-mono text-[10px] {step.done ? 'text-emerald-300' : 'text-stone-500'}">{step.done ? '✓' : '○'} {i + 1}. {step.label}</p>
+                <p class="truncate font-mono text-[10px] text-stone-400" title={step.detail}>{step.detail}</p>
+              </li>
+            {/each}
+          </ol>
+
+          {#if item.cause}
+            <div class="space-y-1.5">
+              <p class="font-mono text-[11px] tracking-wide text-red-200/90 uppercase">The change the AI blamed</p>
+              {#if item.cause.error}
+                <p class="text-stone-400">Commit <span class="font-mono">{item.cause.sha?.slice(0, 7)}</span>: {item.cause.error}</p>
+              {:else}
+                <p class="text-stone-300">
+                  <a href={item.cause.html_url} target="_blank" rel="noopener noreferrer" class="font-mono text-sky-300 hover:underline">{item.cause.sha?.slice(0, 7)}</a>
+                  by <span class="font-semibold">{item.cause.author ?? 'unknown'}</span>{item.cause.date ? ` at ${new Date(item.cause.date).toLocaleString()}` : ''}:
+                  <span class="text-stone-200">{item.cause.message?.split('\n')[0]}</span>
+                </p>
+                {#each item.cause.files ?? [] as file (file.filename)}
+                  {#if file.patch}<DiffView patch={file.patch} filename={file.filename} tone="cause" />{/if}
+                {/each}
+              {/if}
+            </div>
+          {/if}
+
+          <div class="space-y-1.5">
+            <p class="font-mono text-[11px] tracking-wide text-emerald-200/90 uppercase">The fix the AI wrote and pushed</p>
+            {#each item.fix_commits ?? [] as commit (commit.sha)}
+              <p class="text-stone-300">
+                <a href={commit.html_url} target="_blank" rel="noopener noreferrer" class="font-mono text-sky-300 hover:underline">{commit.sha?.slice(0, 7)}</a>
+                on <span class="font-mono">{item.branch}</span>: <span class="text-stone-200">{commit.message?.split('\n')[0]}</span>
+              </p>
+            {/each}
+            {#if (item.fix_files ?? []).some((f) => f.patch)}
+              {#each item.fix_files ?? [] as file (file.filename)}
+                {#if file.patch}<DiffView patch={file.patch} filename={file.filename} tone="fix" />{/if}
+              {/each}
+            {:else if item.agent_diff}
+              <DiffView patch={item.agent_diff} tone="fix" />
+            {:else if item.code_error}
+              <p class="text-stone-400">Could not load the PR diff: {item.code_error}</p>
+            {:else}
+              <p class="text-stone-400">Loading the PR diff…</p>
+            {/if}
+          </div>
 
           <div>
             <p class="mb-1.5 font-mono text-[11px] tracking-wide text-stone-400 uppercase">Required checks</p>

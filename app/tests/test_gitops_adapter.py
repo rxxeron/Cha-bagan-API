@@ -84,6 +84,23 @@ class FakeGitHub:
                   "head": {"ref": body["head"], "sha": "abc1234def"}, "merged_at": None}
             self.prs.append(pr)
             return httpx.Response(201, json=pr)
+        if method == "GET" and path.endswith("/pulls/7/commits"):
+            return httpx.Response(200, json=[{"sha": "abc1234def", "html_url": "https://github.com/owner/repo/commit/abc1234def",
+                                              "commit": {"message": "fix(mesh): set maxConnections 2 -> 200",
+                                                         "author": {"name": "cha-bagan-agent", "date": "2026-12-05T03:00:00Z"}}}])
+        if method == "GET" and path.endswith("/pulls/7/files"):
+            return httpx.Response(200, json=[{"filename": "k8s/mesh.yaml", "status": "modified", "additions": 1, "deletions": 1,
+                                              "patch": "@@ -9 +9 @@\n-        maxConnections: 2\n+        maxConnections: 200"}])
+        if method == "GET" and path.endswith("/pulls/7"):
+            return httpx.Response(200, json=self.prs[0])
+        if method == "GET" and path.endswith("/commits/abc"):
+            return httpx.Response(200, json={"sha": "abc", "html_url": "https://github.com/owner/repo/commit/abc",
+                                             "commit": {"message": "tune pool", "author": {"name": "farhana", "date": "2026-12-05T02:01:00Z"}},
+                                             "files": [{"filename": "k8s/mesh.yaml", "patch": "-        maxConnections: 200\n+        maxConnections: 2"}]})
+        if method == "GET" and "/commits/" in path and path.endswith("/check-runs"):
+            return httpx.Response(200, json={"check_runs": []})
+        if method == "GET" and "/commits/" in path and path.endswith("/status"):
+            return httpx.Response(200, json={"statuses": []})
         if method == "PATCH" and "/pulls/" in path:
             self.prs[0]["state"] = "closed"
             return httpx.Response(200, json=self.prs[0])
@@ -229,3 +246,26 @@ def test_merge_locks_after_repeated_wrong_codes(tmp_path: Path, monkeypatch: pyt
     locked = client.post(f"/incidents/{inc_id}/gitops/merge", json={"action_id": act_id, "code": "tea-garden-42"}, headers=SRE)
     assert locked.status_code in (401, 403)
     assert stub.merges == []
+
+
+def test_status_shows_the_blamed_commit_and_the_pushed_fix_diff(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    fake = FakeGitHub()
+    adapter = _adapter(fake)
+    assert adapter.execute_action(_action(), context={"incident_id": "INC-1"}).succeeded
+
+    status = adapter.sync_status(_action())
+    assert status["pr_number"] == 7
+    # the diff the agent built and the commit it pushed
+    assert "+ trafficPolicy.connectionPool.tcp.maxConnections: 200" in status["agent_diff"]
+    assert status["agent_commit_sha"] == "abc1234def"
+    assert status["fix_commits"][0]["sha"] == "abc1234def"
+    assert "+        maxConnections: 200" in status["fix_files"][0]["patch"]
+    # the culprit commit the attribution named, with its real diff
+    assert status["cause"]["author"] == "farhana"
+    assert "+        maxConnections: 2" in status["cause"]["files"][0]["patch"]
+
+    calls_before = len(fake.calls)
+    adapter.sync_status(_action())
+    code_calls = [p for _, p in fake.calls[calls_before:] if p.endswith(("/files", "/commits/abc"))]
+    assert code_calls == [], "diffs are cached between polls"

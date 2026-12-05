@@ -152,6 +152,7 @@ class GitHubPullRequestRemediationAdapter:
         self._fallback = SimulatedClusterRemediationAdapter()
         self._lock = threading.Lock()
         self.pr_artifacts: Dict[str, Dict[str, Any]] = {}
+        self._code_cache: Dict[str, Dict[str, Any]] = {}
 
     @property
     def adapter_name(self) -> str:
@@ -445,10 +446,83 @@ class GitHubPullRequestRemediationAdapter:
         return {"merged": False, "pr_number": pr["number"], "http_status": resp.status_code, "message": msg}
 
     # -- Sync status (merge -> controller sync) -------------------------------
+    _PATCH_LIMIT = 6000
+
+    def _files_of(self, files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "filename": f.get("filename"),
+                "status": f.get("status"),
+                "additions": f.get("additions"),
+                "deletions": f.get("deletions"),
+                "patch": (f.get("patch") or "")[: self._PATCH_LIMIT],
+            }
+            for f in files
+        ]
+
+    def _pr_code(self, pr_number: int, head_sha: str) -> Dict[str, Any]:
+        """The fix as pushed: commits on the PR branch and the PR's file diff (cached per head commit)."""
+        key = f"pr:{pr_number}:{head_sha}"
+        with self._lock:
+            if key in self._code_cache:
+                return self._code_cache[key]
+        out: Dict[str, Any] = {}
+        try:
+            commits = self._call("GET", f"/repos/{self.repo}/pulls/{pr_number}/commits")
+            if commits.status_code == 200:
+                out["fix_commits"] = [
+                    {
+                        "sha": c.get("sha"),
+                        "message": (c.get("commit") or {}).get("message"),
+                        "author": ((c.get("commit") or {}).get("author") or {}).get("name"),
+                        "date": ((c.get("commit") or {}).get("author") or {}).get("date"),
+                        "html_url": c.get("html_url"),
+                    }
+                    for c in commits.json()
+                ]
+            files = self._call("GET", f"/repos/{self.repo}/pulls/{pr_number}/files")
+            if files.status_code == 200:
+                out["fix_files"] = self._files_of(files.json())
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            return {"code_error": str(exc)}
+        with self._lock:
+            self._code_cache[key] = out
+        return out
+
+    def _commit_code(self, sha: str) -> Dict[str, Any]:
+        """The attributed culprit commit with its real diff (cached: a commit never changes)."""
+        key = f"commit:{sha}"
+        with self._lock:
+            if key in self._code_cache:
+                return self._code_cache[key]
+        try:
+            resp = self._call("GET", f"/repos/{self.repo}/commits/{sha}")
+        except (httpx.HTTPError, RuntimeError) as exc:
+            return {"sha": sha, "error": str(exc)}
+        if resp.status_code != 200:
+            return {"sha": sha, "error": f"commit not found in {self.repo} (HTTP {resp.status_code})"}
+        c = resp.json()
+        out = {
+            "sha": c.get("sha"),
+            "message": (c.get("commit") or {}).get("message"),
+            "author": ((c.get("commit") or {}).get("author") or {}).get("name"),
+            "date": ((c.get("commit") or {}).get("author") or {}).get("date"),
+            "html_url": c.get("html_url"),
+            "files": self._files_of(c.get("files") or []),
+        }
+        with self._lock:
+            self._code_cache[key] = out
+        return out
+
     def sync_status(self, action: RecoveryAction) -> Dict[str, Any]:
         """Report PR merge state and whether the GitOps controller has synced the merge."""
         branch = self._branch_for(action)
         status: Dict[str, Any] = {"branch": branch, "repo": self.repo}
+        with self._lock:
+            artifact = dict(self.pr_artifacts.get(action.id) or {})
+        if artifact:
+            status["agent_diff"] = artifact.get("diff")
+            status["agent_commit_sha"] = artifact.get("commit_sha")
         try:
             pr = self._existing_pr(branch)
         except (httpx.HTTPError, RuntimeError) as exc:
@@ -463,6 +537,12 @@ class GitHubPullRequestRemediationAdapter:
             pass
         merge_sha = pr.get("merge_commit_sha") if pr.get("merged_at") else None
         head_sha = (pr.get("head") or {}).get("sha", "")
+        # What the agent wrote and pushed: the PR's commits and its real file diff from GitHub.
+        status.update(self._pr_code(pr["number"], head_sha))
+        # What it attributed the incident to: the culprit commit's real diff.
+        cause_sha = str(action.parameters.get("commit_sha") or "")
+        if cause_sha:
+            status["cause"] = self._commit_code(cause_sha)
         status["title"] = pr.get("title")
         status["head_sha"] = head_sha
         status["checks"] = self._checks_for(head_sha) if head_sha else []
