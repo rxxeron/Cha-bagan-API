@@ -130,3 +130,31 @@ def test_executed_plan_is_not_asked_for_again(tmp_path: Path) -> None:
     after = client.get(f"/incidents/{inc_id}").json()
     assert after["status"] == "VERIFYING"
     assert len(after["plans"]) == len(done["plans"])
+
+
+def test_timeout_never_escalates_an_approved_plan_and_approval_clears_escalation(tmp_path: Path) -> None:
+    from app.api.worker import OutboxWorker
+
+    client, container = _make_client(tmp_path)
+    worker = OutboxWorker(container, approval_timeout_minutes=0)
+
+    approved = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    plan_id = approved["plans"][-1]["id"]
+    assert client.post(f"/incidents/{approved['id']}/approvals", json={"decision": "approve", "plan_id": plan_id, "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
+    # Approving twice records one decision, not two.
+    assert client.post(f"/incidents/{approved['id']}/approvals", json={"decision": "approve", "plan_id": plan_id, "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
+    events = client.get(f"/incidents/{approved['id']}").json()["audit_events"]
+    assert sum(e["event_type"] == "approval_granted" for e in events) == 1
+
+    escalated = worker.check_approval_timeouts()
+    assert approved["id"] not in escalated, "an approved plan is not waiting on anyone"
+
+    waiting = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    assert waiting["id"] != approved["id"]
+    assert waiting["id"] in worker.check_approval_timeouts()
+    inc = client.get(f"/incidents/{waiting['id']}").json()
+    assert inc["status"] == "ESCALATED"
+    # A human approving the escalated plan takes it out of "escalated": ready to execute.
+    pid = inc["plans"][-1]["id"]
+    assert client.post(f"/incidents/{waiting['id']}/approvals", json={"decision": "approve", "plan_id": pid, "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
+    assert client.get(f"/incidents/{waiting['id']}").json()["status"] == "AWAITING_APPROVAL"

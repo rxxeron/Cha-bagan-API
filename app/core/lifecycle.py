@@ -715,6 +715,10 @@ class IncidentLifecycleManager:
 
         now_iso = self._clock.now_iso()
 
+        if decision_norm == "approve" and plan.status == "APPROVED" and not action_id:
+            # Approving twice is a no-op: one decision, one audit record.
+            return inc
+
         if decision_norm == "approve":
             if action_id:
                 act = next((a for a in plan.actions if a.id == action_id), None)
@@ -752,6 +756,10 @@ class IncidentLifecycleManager:
                         updated_gates.append(g)
                 plan.safety_gates = updated_gates
 
+            if plan.status == "APPROVED" and inc.status in (IncidentStatus.ESCALATED, IncidentStatus.PLANNING):
+                # A human approved the plan: the incident is no longer escalated, it is ready to execute.
+                validate_transition(inc.status, IncidentStatus.AWAITING_APPROVAL)
+                inc.status = IncidentStatus.AWAITING_APPROVAL
             self.record_audit(
                 inc,
                 AuditEventType.APPROVAL_GRANTED,

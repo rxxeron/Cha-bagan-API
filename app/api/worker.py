@@ -219,6 +219,10 @@ class OutboxWorker:
 
         waiting = store.list_incidents(status=IncidentStatus.AWAITING_APPROVAL.value)
         for inc in waiting:
+            plan = inc.active_plan
+            if plan is not None and plan.status != "AWAITING_APPROVAL":
+                # Already decided (approved, executed, rejected): nothing is waiting on a human.
+                continue
             ref_ts = self._approval_requested_at(inc)
             if ref_ts is None:
                 continue
