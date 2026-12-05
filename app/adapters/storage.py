@@ -126,6 +126,21 @@ class OperatorCorrectionRow(Base):
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class ChatMessageRow(Base):
+    """Saved assistant conversations: one thread per operator page or per incident."""
+
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    thread_id: Mapped[str] = mapped_column(String(96), index=True, nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False, default="")
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant
+    actor: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    meta_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+
+
 class RuntimeStateRow(Base):
     """Shared key-value runtime config (SLO overrides, adapter selections, kill switch) across HA API instances."""
 
@@ -582,6 +597,58 @@ class SQLAlchemyAuditStore:
         except Exception:  # noqa: BLE001
             return False
 
+    # -- Saved assistant conversations -------------------------------------------------
+    def append_chat_message(
+        self, thread_id: str, role: str, text: str, actor: str = "", incident_id: str = "", meta: Optional[Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        row = ChatMessageRow(
+            thread_id=thread_id,
+            incident_id=incident_id or "",
+            role=role,
+            actor=actor,
+            text=text,
+            meta_json=json.dumps(meta or {}, default=str),
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        with self._lock, self._session() as session:
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return self._chat_dict(row)
+
+    @staticmethod
+    def _chat_dict(row: "ChatMessageRow") -> Dict[str, Any]:
+        try:
+            meta = json.loads(row.meta_json or "{}")
+        except ValueError:
+            meta = {}
+        return {
+            "id": row.id,
+            "thread_id": row.thread_id,
+            "incident_id": row.incident_id or None,
+            "role": row.role,
+            "actor": row.actor,
+            "text": row.text,
+            "created_at": row.created_at,
+            **({"meta": meta} if meta else {}),
+        }
+
+    def list_chat_messages(self, thread_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._session() as session:
+            rows = session.execute(
+                select(ChatMessageRow)
+                .where(ChatMessageRow.thread_id == thread_id)
+                .order_by(ChatMessageRow.id.desc())
+                .limit(limit)
+            ).scalars().all()
+            return [self._chat_dict(r) for r in reversed(rows)]
+
+    def clear_chat_thread(self, thread_id: str) -> int:
+        with self._lock, self._session() as session:
+            n = session.execute(delete(ChatMessageRow).where(ChatMessageRow.thread_id == thread_id)).rowcount or 0
+            session.commit()
+            return int(n)
+
     def reset_all(self) -> Dict[str, int]:
         """Atomically wipe all tables for clean demo/test reset (`POST /admin/reset`)."""
         with self._lock, self._session() as session:
@@ -593,6 +660,7 @@ class SQLAlchemyAuditStore:
                 "error_budget_state": session.execute(delete(ErrorBudgetStateRow)).rowcount or 0,
                 "operator_corrections": session.execute(delete(OperatorCorrectionRow)).rowcount or 0,
                 "runtime_state": session.execute(delete(RuntimeStateRow)).rowcount or 0,
+                "chat_messages": session.execute(delete(ChatMessageRow)).rowcount or 0,
             }
             session.commit()
             counts = {k: int(v) for k, v in counts.items()}

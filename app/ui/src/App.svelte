@@ -68,7 +68,7 @@
   let selectedServiceSlug = $state<string | null>(null);
   let incidents = $state<IncidentDetail[]>([]);
 
-  const VALID_TABS: TabId[] = ['observe', 'attribution', 'remediate', 'trajectory', 'audit'];
+  const VALID_TABS: TabId[] = ['observe', 'attribution', 'remediate', 'trajectory', 'audit', 'chat'];
 
   function parseSlugPath(pathname: string): {
     view: ViewId;

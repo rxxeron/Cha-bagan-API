@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { Send, Loader2, Bot, User } from 'lucide-svelte';
+  import { tick, onMount } from 'svelte';
+  import { Send, Loader2, Bot, User, Trash2 } from 'lucide-svelte';
   import { getStoredToken } from '../../lib/api';
 
   interface Source {
@@ -21,22 +21,68 @@
   interface Props {
     onOpenIncident: (id: string) => void;
     onOpenService: (svc: string) => void;
+    /** When set, the chat is this incident's shared research thread. */
+    incidentId?: string | null;
   }
 
-  let { onOpenIncident, onOpenService }: Props = $props();
+  let { onOpenIncident, onOpenService, incidentId = null }: Props = $props();
 
   let turns = $state<Turn[]>([]);
   let draft = $state('');
   let sending = $state(false);
   let listEl: HTMLDivElement | undefined = $state();
 
-  const suggestions = [
+  function authHeaders(): Record<string, string> {
+    const token = getStoredToken();
+    return { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+  }
+  const historyUrl = $derived(`/assistant/history${incidentId ? `?incident_id=${encodeURIComponent(incidentId)}` : ''}`);
+  let loadingHistory = $state(true);
+
+  async function loadHistory() {
+    loadingHistory = true;
+    try {
+      const res = await fetch(historyUrl, { headers: authHeaders() });
+      if (!res.ok) return;
+      const body = await res.json();
+      turns = (body.messages ?? []).map((m: { role: 'user' | 'assistant'; text: string; meta?: Record<string, unknown> }) => ({
+        role: m.role,
+        text: m.text,
+        sources: m.meta?.sources as Source[] | undefined,
+        mode: m.meta?.mode as string | undefined,
+        model: m.meta?.model as string | undefined,
+        duration_ms: m.meta?.duration_ms as number | undefined,
+        rejected: m.meta?.rejected_citations as string[] | undefined,
+      }));
+    } finally {
+      loadingHistory = false;
+      await tick();
+      listEl?.scrollTo({ top: listEl.scrollHeight });
+    }
+  }
+  onMount(() => { void loadHistory(); });
+
+  async function clearHistory() {
+    if (!confirm('Delete this saved conversation?')) return;
+    await fetch(historyUrl, { method: 'DELETE', headers: authHeaders() });
+    turns = [];
+  }
+
+  const generalSuggestions = [
     'Why is payments-api failing right now?',
     'What is the fix for the open incident, and what still needs a human?',
     'Which commit caused the latest incident, and who made it?',
     'Who approved or merged anything in the last hour?',
     'Is the mesh healthy right now?',
   ];
+  const incidentSuggestions = [
+    'Summarise this incident: what broke, when, and what evidence proves it?',
+    'Why did the agent pick this root cause over the alternatives?',
+    'What exactly does the plan change, and how would we roll it back?',
+    'Which logs and metrics support the diagnosis? Anything that contradicts it?',
+    'What still needs a human before this can be closed?',
+  ];
+  const suggestions = $derived(incidentId ? incidentSuggestions : generalSuggestions);
 
   async function ask(question: string) {
     const q = question.trim();
@@ -47,15 +93,10 @@
     await tick();
     listEl?.scrollTo({ top: listEl.scrollHeight });
     try {
-      const token = getStoredToken();
       const res = await fetch('/assistant/chat', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ question: q }),
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(incidentId ? { question: q, incident_id: incidentId } : { question: q }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message ?? `${res.status}`);
@@ -89,17 +130,24 @@
   }
 </script>
 
-<div class="mx-auto flex h-full w-full max-w-4xl min-h-0 flex-1 flex-col px-4 py-6 lg:px-8">
-  <header class="mb-4">
-    <h1 class="font-display text-xl font-bold text-stone-100">Ask CHA-BAGAN</h1>
+<div class="mx-auto flex h-full w-full max-w-4xl min-h-0 flex-1 flex-col {incidentId ? 'py-2' : 'px-4 py-6 lg:px-8'}">
+  <header class="mb-4 flex items-start justify-between gap-3">
+   <div>
+    <h1 class="font-display text-xl font-bold text-stone-100">{incidentId ? `Research ${incidentId} with the AI` : 'Ask CHA-BAGAN'}</h1>
     <p class="text-sm text-stone-400">
-      Questions are answered only from this platform's data: incidents, the live mesh, Git changes, the audit log and
-      logs. Every claim cites its source. The assistant is read-only and cannot approve, execute or merge anything.
+      {#if incidentId}Dig into this incident: the AI sees its evidence, diagnosis, plan, agent log, live changes and logs. This thread is saved and shared with everyone on the incident. {/if}Questions are answered only from this platform's data: incidents, the live mesh, Git changes, the audit log and
+      logs. Every claim cites its source. The assistant is read-only and cannot approve, execute or merge anything. Conversations are saved.
     </p>
+   </div>
+    {#if turns.length}
+      <button type="button" onclick={clearHistory} class="flex shrink-0 items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-stone-300 hover:border-red-400/50 hover:text-red-200"><Trash2 class="h-3.5 w-3.5" /> Clear</button>
+    {/if}
   </header>
 
   <div bind:this={listEl} class="min-h-[320px] flex-1 space-y-4 overflow-y-auto rounded-xl border border-white/[0.07] bg-[#0A0F0D] p-4" aria-live="polite">
-    {#if turns.length === 0}
+    {#if loadingHistory}
+      <div class="flex items-center gap-2 text-xs text-stone-400"><Loader2 class="h-4 w-4 animate-spin motion-reduce:animate-none" /> Loading saved conversation…</div>
+    {:else if turns.length === 0}
       <div class="space-y-3">
         <p class="text-sm text-stone-400">Try one of these:</p>
         <div class="flex flex-wrap gap-2">

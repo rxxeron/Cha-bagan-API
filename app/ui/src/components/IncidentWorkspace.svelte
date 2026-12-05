@@ -22,8 +22,9 @@
   import RemediationTab from './RemediationTab.svelte';
   import TrajectoryTab from './TrajectoryTab.svelte';
   import AuditAlertsTab from './AuditAlertsTab.svelte';
+  import ChatPage from './pages/ChatPage.svelte';
 
-  export type TabId = 'observe' | 'attribution' | 'remediate' | 'trajectory' | 'audit';
+  export type TabId = 'observe' | 'attribution' | 'remediate' | 'trajectory' | 'audit' | 'chat';
 
   interface Props {
     incident: IncidentDetail;
@@ -116,6 +117,7 @@
       label: 'Agent log',
       badge: incident.trajectory?.length ? String(incident.trajectory.length) : undefined,
     },
+    { id: 'chat', label: 'Ask AI' },
     {
       id: 'audit',
       label: 'History',
@@ -308,6 +310,10 @@
       <TrajectoryTab {incident} {adapters} />
     {:else if activeTab === 'audit'}
       <AuditAlertsTab {incident} {history} {alerts} {revisions} {calibration} {onRefreshHistory} />
+    {:else if activeTab === 'chat'}
+      {#key incident.id}
+        <ChatPage incidentId={incident.id} onOpenIncident={() => {}} onOpenService={() => {}} />
+      {/key}
     {/if}
   </div>
 </main>

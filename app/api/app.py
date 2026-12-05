@@ -3322,14 +3322,34 @@ def create_app(
         """Read-only Q&A over the platform's data, with cited sources. It cannot take actions."""
         from app.adapters.assistant import build_assistant
 
-        _actor, role, _ = resolve_actor(request)
+        actor, role, _ = resolve_actor(request)
         require_permission(role, "read")
         question = str((body or {}).get("question", "")).strip()
         if not question or len(question) > 1000:
             raise DomainError(ErrorCode.VALIDATION_ERROR, "Ask a question of 1 to 1000 characters.")
         container = _get_container(request)
+        incident_id = str((body or {}).get("incident_id") or "").strip().upper() or None
+        if incident_id and _get_store(container).get_incident(incident_id) is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        thread_id = _chat_thread_id(actor, incident_id)
+        store = _get_store(container)
+        history = store.list_chat_messages(thread_id, limit=12) if hasattr(store, "list_chat_messages") else []
         assistant = build_assistant(container)
-        result = assistant.ask(question) if assistant is not None else {"answer": "Assistant unavailable.", "sources": []}
+        result = (
+            assistant.ask(question, incident_id=incident_id, history=history)
+            if assistant is not None
+            else {"answer": "Assistant unavailable.", "sources": []}
+        )
+        if hasattr(store, "append_chat_message"):
+            store.append_chat_message(thread_id, "user", question, actor=actor, incident_id=incident_id or "")
+            store.append_chat_message(
+                thread_id,
+                "assistant",
+                str(result.get("answer", "")),
+                actor=f"assistant:{result.get('model') or result.get('mode')}",
+                incident_id=incident_id or "",
+                meta={k: result.get(k) for k in ("sources", "mode", "model", "duration_ms", "rejected_citations", "grounded")},
+            )
         if hasattr(container, "record_activity"):
             container.record_activity(
                 {
@@ -3339,7 +3359,30 @@ def create_app(
                     "text": f"Q: {question[:120]} -> {len(result.get('sources', []))} sources, mode {result.get('mode')}",
                 }
             )
-        return {"question": question, **result}
+        return {"question": question, "thread_id": thread_id, "incident_id": incident_id, **result}
+
+    def _chat_thread_id(actor: str, incident_id: Optional[str]) -> str:
+        # An incident's research thread is shared by everyone working it; the general chat is per operator.
+        return f"incident:{incident_id}" if incident_id else f"user:{actor}"
+
+    @api.get("/assistant/history")
+    def assistant_history(request: Request, incident_id: Optional[str] = None) -> Dict[str, Any]:
+        """Saved assistant conversation: the operator's own thread, or an incident's shared research thread."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        store = _get_store(_get_container(request))
+        thread_id = _chat_thread_id(actor, (incident_id or "").strip().upper() or None)
+        messages = store.list_chat_messages(thread_id) if hasattr(store, "list_chat_messages") else []
+        return {"thread_id": thread_id, "messages": messages}
+
+    @api.delete("/assistant/history")
+    def assistant_history_clear(request: Request, incident_id: Optional[str] = None) -> Dict[str, Any]:
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        store = _get_store(_get_container(request))
+        thread_id = _chat_thread_id(actor, (incident_id or "").strip().upper() or None)
+        removed = store.clear_chat_thread(thread_id) if hasattr(store, "clear_chat_thread") else 0
+        return {"thread_id": thread_id, "removed": removed}
 
     def _service_catalog(container: Any) -> Dict[str, Dict[str, Any]]:
         """Service ownership from the service catalogue (fixtures), whatever the telemetry mode."""

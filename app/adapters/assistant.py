@@ -87,6 +87,74 @@ class OpsAssistant:
             lines.append(f"[{inc.id}] agent step {step.step_number} {step.stage}/{step.action}: {step.output_summary[:200]}")
         return lines
 
+    def _incident_research(self, inc: Incident, sources: Dict[str, str]) -> List[str]:
+        """Everything the platform knows about one incident, each fact with a citable ID."""
+        lines = ["FOCUS INCIDENT (the operator is investigating this one):"] + self._incident_detail(inc)
+        ev = inc.slo_evaluation
+        if ev:
+            lines.append(
+                f"[{inc.id}] SLO {getattr(ev, 'objective', '')} over {getattr(ev, 'window_days', '')}d: raw errors "
+                f"{getattr(ev, 'raw_errors', '?')}/{getattr(ev, 'raw_total', '?')}, user-visible "
+                f"{getattr(ev, 'user_visible_errors', '?')}/{getattr(ev, 'user_visible_total', '?')}, burn {ev.burn_rate:.1f}x, "
+                f"budget consumed {_fmt_pct(getattr(ev, 'error_budget_consumed_fraction', None))}"
+            )
+            for ex in getattr(ev, "exclusions", []) or []:
+                lines.append(f"[{inc.id}] exclusion {getattr(ex, 'rule_id', '?')} removed {getattr(ex, 'removed_total', 0)} requests ({getattr(ex, 'removed_errors', 0)} errors)")
+            for t in getattr(ev, "burn_rate_tiers", []) or []:
+                lines.append(
+                    f"[{inc.id}] burn tier {getattr(t, 'tier', '?')} {getattr(t, 'long_window', '')}/{getattr(t, 'short_window', '')}: "
+                    f"{getattr(t, 'long_burn_rate', 0):.1f}x vs {getattr(t, 'threshold_factor', '?')}x firing={getattr(t, 'firing', False)}"
+                )
+        a = inc.attribution
+        if a:
+            for e in (getattr(a, "evidence", None) or [])[:30]:
+                eid = str(getattr(e, "id", "") or "")
+                if eid:
+                    lines.append(f"[{eid}] {getattr(e, 'kind', '')}: {str(getattr(e, 'summary', ''))[:240]}")
+                    sources[eid] = f"Evidence {eid} of {inc.id}"
+            for r in (a.ruled_out or [])[4:12]:
+                lines.append(f"[{inc.id}] ruled out: {r[:200]}")
+        if inc.blast_radius:
+            lines.append(f"[{inc.id}] blast radius: {str(inc.blast_radius)[:300]}")
+        for p in inc.plans:
+            lines.append(f"[{inc.id}] plan {p.id} by {getattr(p, 'created_by', '?')} status {p.status}; rationale: {str(getattr(p, 'rationale', ''))[:200]}")
+            for x in p.actions:
+                lines.append(f"[{inc.id}] action {x.id} {x.action} on {x.target} params {dict(x.parameters or {})} executed={x.executed} result={str(x.execution_result or '')[:160]}")
+            for g in p.safety_gates or []:
+                lines.append(f"[{inc.id}] gate {g.get('gate')}={g.get('status')}: {str(g.get('reason', ''))[:200]}")
+            for note in getattr(p, "edit_notes", []) or []:
+                lines.append(f"[{inc.id}] operator edit: {str(note)[:200]}")
+        ai = (inc.metadata or {}).get("ai") if isinstance(inc.metadata, dict) else None
+        if isinstance(ai, dict):
+            lines.append(f"[{inc.id}] model {ai.get('model')} read the change as: {ai.get('change_intent')}; narrative: {str(ai.get('narrative', ''))[:400]}")
+            if ai.get("unknowns"):
+                lines.append(f"[{inc.id}] model unknowns: {'; '.join(map(str, ai.get('unknowns')))[:300]}")
+            dec = ai.get("decision") or {}
+            if dec:
+                lines.append(f"[{inc.id}] model plan {dec.get('status')}: {str(dec.get('rationale', ''))[:300]} reasons: {'; '.join(map(str, dec.get('reasons') or []))[:300]}")
+        for step in inc.trajectory:
+            lines.append(f"[{inc.id}] step {step.step_number} {step.stage}/{step.action}: in {step.input_summary[:120]} -> out {step.output_summary[:200]}")
+        for v in inc.verifications:
+            lines.append(f"[{inc.id}] verification by {getattr(v, 'verified_by', '?')}: cause_removed={v.cause_removed} symptom_resolved={v.symptom_resolved} {str(v.notes or '')[:200]}")
+        mesh_tel = getattr(self._c, "mesh_telemetry", None)
+        if mesh_tel is not None and inc.scenario == "live-mesh":
+            try:
+                for ch in mesh_tel.list_changes()[:10]:
+                    cid = f"change:{ch.commit_sha}"
+                    lines.append(f"[{cid}] {ch.timestamp} {ch.author}: {ch.object_kind}/{ch.object_name} {ch.field} {ch.previous_value}->{ch.current_value} '{ch.message[:140]}'")
+                    sources[cid] = f"Commit {ch.commit_sha}"
+            except Exception:  # noqa: BLE001 - research context is best-effort
+                pass
+            try:
+                logs = sorted(mesh_tel.query_logs(service=inc.service, level="ERROR"), key=lambda ln: ln.timestamp, reverse=True)[:8]
+                for ln in logs:
+                    lid = f"log:{ln.id}"
+                    lines.append(f"[{lid}] {ln.timestamp} {ln.service} {ln.level}: {ln.message[:200]}")
+                    sources[lid] = f"Log line from {ln.service}"
+            except Exception:  # noqa: BLE001
+                pass
+        return lines
+
     def build_context(self, question: str) -> Tuple[str, Dict[str, str]]:
         q = question.lower()
         sources: Dict[str, str] = {}
@@ -219,12 +287,14 @@ class OpsAssistant:
             lines.append("Note: an instruction hidden in the data was detected and ignored.")
         return "\n".join(lines) if lines else answer
 
-    def ask(self, question: str) -> Dict[str, Any]:
+    def ask(
+        self, question: str, incident_id: Optional[str] = None, history: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
         if question.strip().lower().strip("!.?, ") in self._GREETINGS:
             return {
                 "answer": (
                     "Hello. Ask me about incidents, services, Git changes or the audit log, for example: "
-                    "\"Why is payments-api failing?\", \"What changed on ledger-service?\" or "
+                    "\"Why is this service failing?\", \"What changed in the mesh config?\" or "
                     "\"Which incidents are waiting for approval?\". I only read data and cannot approve or change anything."
                 ),
                 "sources": [],
@@ -236,9 +306,18 @@ class OpsAssistant:
                 "grounded": False,
             }
         context, sources = self.build_context(question)
+        if incident_id:
+            inc = self._c.store.get_incident(incident_id)
+            if inc is not None:
+                sources[inc.id] = f"Incident {inc.id}: {inc.title}"
+                context = "\n".join(self._incident_research(inc, sources)) + "\n\nOTHER CONTEXT:\n" + context
         if self._llm is None or not hasattr(self._llm, "chat_text"):
             return self._fallback(question, sources, context, "no LLM adapter configured")
-        user = f"DATA:\n{context}\n\nQUESTION: {question.strip()}"
+        convo = ""
+        if history:
+            turns = [f"{'OPERATOR' if m.get('role') == 'user' else 'ASSISTANT'}: {str(m.get('text', ''))[:600]}" for m in history[-6:]]
+            convo = "CONVERSATION SO FAR (for follow-up questions; DATA is still the only source of facts):\n" + "\n".join(turns) + "\n\n"
+        user = f"DATA:\n{context}\n\n{convo}QUESTION: {question.strip()}"
         result = self._llm.chat_text(_SYSTEM, user)
         if result.get("error") or not result.get("text"):
             return self._fallback(question, sources, context, result.get("error") or "empty answer")
