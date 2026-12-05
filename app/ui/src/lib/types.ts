@@ -15,6 +15,7 @@ export interface AuthAccount {
   display_name: string;
   role: RoleId | string;
   team?: string;
+  owns_team?: string;
   permissions: AuthPermissions | string[];
   demo_hint?: string;
 }
@@ -25,6 +26,7 @@ export interface AuthUser {
   display_name: string;
   role: RoleId | string;
   team?: string;
+  owns_team?: string;
   permissions: AuthPermissions | string[];
 }
 
@@ -84,12 +86,13 @@ export type IncidentStatus =
   | 'EXECUTING'
   | 'VERIFYING'
   | 'RESOLVED'
+  | 'DISMISSED'
   | 'NEEDS_REVIEW'
   | 'ESCALATED';
 
-export type TelemetryAdapter = 'fixture' | 'live';
+export type TelemetryAdapter = 'fixture' | 'live' | 'mesh';
 export type ReasoningAdapter = 'rules' | 'llm' | 'fault';
-export type RemediationAdapter = 'simulated' | 'git_pr';
+export type RemediationAdapter = 'simulated' | 'git_pr' | 'gitops';
 
 export interface AdapterConfig {
   telemetry: TelemetryAdapter;
@@ -223,6 +226,7 @@ export interface Attribution {
   change_timestamp?: string | null;
   change_message?: string | null;
   mechanism?: string | null;
+  discriminator?: string | null;
   response_flags?: string | null;
   reporter?: string | null;
   narrative?: string | null;
@@ -264,6 +268,9 @@ export interface RecoveryAction {
   executed_at?: string | null;
   outcome?: string | null;
   replayed_count?: number;
+  parameters?: Record<string, unknown>;
+  evidence_ids?: string[];
+  compensation_action?: string;
 }
 
 export interface RecoveryPlan {
@@ -279,6 +286,10 @@ export interface RecoveryPlan {
   rejected_by?: string | null;
   rejection_reason?: string | null;
   provenance?: ProvenanceLabel;
+  rationale?: string;
+  created_by?: string;
+  edited_by?: string | null;
+  edit_notes?: string[];
 }
 
 export interface VerificationRecord {
@@ -316,6 +327,9 @@ export interface TrajectoryStep {
   tokens_used?: number;
   duration_ms?: number;
   fault_code?: string | null;
+  reasoning_summary?: string | null;
+  model_thinking?: string | null;
+  model_output?: string | null;
 }
 
 export interface TrajectoryBudget {
@@ -354,7 +368,25 @@ export interface BlastRadius {
   summary?: string;
 }
 
+export interface AiAssessment {
+  model: string;
+  narrative: string;
+  unknowns: string[];
+  change_intent: 'mistake' | 'mitigation' | 'unclear' | string;
+  decision?: {
+    status: 'adopted' | 'kept_rules' | string;
+    reasons: string[];
+    model_ladder_level?: string;
+    model_target?: string;
+    model_field?: string;
+    model_to_value?: string;
+    rationale?: string;
+  } | null;
+}
+
 export interface IncidentDetail {
+  ai?: AiAssessment | null;
+  has_counter_telemetry?: boolean;
   id: string;
   scenario_id?: string;
   dataset?: string;

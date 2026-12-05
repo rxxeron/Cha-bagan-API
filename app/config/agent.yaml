@@ -5,16 +5,14 @@ reasoning:
   adapter: rules            # rules | llm | fault
   llm:
     provider: ollama        # ollama | openai | anthropic | gemini
-    model: gemma4:e4b
+    model: chabagan-ops:4b
     endpoint: http://localhost:11434
-    timeout_seconds: 30
+    timeout_seconds: 60
     temperature: 0.0
     num_ctx: 4096
     format: "json"
     supported_local_models:
-      - gemma4:e4b
-      - gemma4:e2b
-      - qwen2.5-coder:7b
+      - chabagan-ops:4b        # fine-tuned Qwen3-4B (training/), registered by export_ollama.py
 
 autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
   default: L1

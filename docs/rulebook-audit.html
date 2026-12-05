@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHA-BAGAN Rulebook Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE: a newspaper's audit desk — blunt findings first, evidence under each, then what to do before 08:00.
+   IDEA: an examiner's marked script: each criterion stamped pass / at risk / fail with the rule quoted.
+   PICTURE: a score bar per rubric area showing estimated marks now vs after fixes, plus a time-boxed fix ladder.
+   COLOUR and TYPE: white ground, ink, red verdicts, slate support, pale slate panels; Source Serif 4 heads, Inter body.
+   LAYOUT: red tab, headline full width, score panel, then ruled sections; tables stack on phones. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e8eef1);--muted:light-dark(#545b61,#9fb0ba);
+  --red:light-dark(#e3120b,#ff6b5e);--slate:light-dark(#2e6f8e,#7fb8d4);--panel:light-dark(#e3ecf0,#18252c);
+  --rule:light-dark(#cfd8dd,#2a3a43);--ok:light-dark(#1f7a3d,#6fd08f);--warn:light-dark(#a35a00,#f2b45b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:13px;padding:4px 10px;border-radius:2px}
+h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(30px,4.6vw,48px);margin:14px 0 12px}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px;padding-top:18px;border-top:2px solid var(--ink)}
+h3{font-size:20px;margin:22px 0 6px}
+p{max-width:72ch;margin:0 0 12px}
+.lede{font-size:18px;color:var(--muted);max-width:70ch}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);padding:18px 20px;border-radius:4px}
+.score{display:grid;gap:12px}
+.row .lab{display:flex;justify-content:space-between;gap:8px;font-size:14px;font-weight:500}
+.row .lab span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.bar{position:relative;height:14px;background:light-dark(#fff,#0d1418);border:1px solid var(--rule);border-radius:2px;margin-top:4px}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--slate)}
+.bar b{position:absolute;inset:0 auto 0 0;background:var(--red);opacity:.85}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.legend span::before{content:"";display:inline-block;width:12px;height:10px;margin-right:6px;vertical-align:-1px}
+.legend .now::before{background:var(--red)}.legend .after::before{background:var(--slate)}
+.total{font-family:"Source Serif 4",Georgia,serif;font-size:clamp(34px,5vw,46px);line-height:1;font-weight:700}
+.small{font-size:13px;color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:8px 0 18px}
+th{text-align:left;font-size:13px;font-weight:600;color:var(--muted);border-bottom:2px solid var(--ink);padding:8px 10px 6px 0}
+td{border-bottom:1px solid var(--rule);padding:10px 10px 10px 0;vertical-align:top}
+.v{font-weight:700;white-space:nowrap}
+.v.fail{color:var(--red)}.v.risk{color:var(--warn)}.v.pass{color:var(--ok)}
+q{font-style:italic;color:var(--muted)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;overflow-wrap:anywhere}
+ol.fix{padding-left:20px}ol.fix li{margin:8px 0}
+.mins{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--slate);font-weight:600}
+.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted);font-weight:600}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="wrap grid">
+  <div>
+    <span class="tab">Audit against the problem statement · 5 Dec, 04:00 BST</span>
+    <h1>The engineering is finalist-grade. The AI is decorative, and the brief says that scores nothing.</h1>
+    <p class="lede">CHA-BAGAN does the SLO maths, attribution, safety chain, GitOps and HA properly, and most of it is tested. But on the one axis the brief calls out by name, the language model never changes a decision: its plan is checked by the guardrails and then thrown away. Fix that first; everything else is polish.</p>
+    <p class="small">Source: the Grand Finale problem statement (Parts I–II, Sections 7, 14–21, FAQ). The event guide covers schedule only. Each finding below was checked in the code, not assumed. Mark estimates are this audit's judgement, not the judges'.</p>
+  </div>
+  <div class="panel" aria-label="Estimated development marks">
+    <div class="small">Estimated development score (of 85)</div>
+    <div style="display:flex;gap:18px;align-items:baseline;margin:6px 0 10px">
+      <div><div class="total" style="color:var(--red)">55–63</div><div class="small">as of now</div></div>
+      <div><div class="total" style="color:var(--slate)">68–76</div><div class="small">if the top 6 fixes land by 08:00</div></div>
+    </div>
+    <div class="legend"><span class="now">now</span><span class="after">after fixes</span></div>
+    <div class="score" id="score" style="margin-top:12px"></div>
+    <p class="small" style="margin:12px 0 0">The statement publishes 85 marks for development and 15 for the final presentation, and names the areas Functionality, Implementation Quality, AI Integration and Innovation without per-area weights. Bars use equal weights as an assumption.</p>
+  </div>
+</div></header>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Do these before the 08:00 freeze, in this order</h2>
+  <p>Ordered by marks recovered per minute. After 08:00, the statement forbids changing <q>source code, prompts, models, or other implementation artifacts</q>.</p>
+  <ol class="fix">
+    <li><strong>Make the model's output decide something.</strong> <span class="mins">45–60 min</span><br>When the model's plan passes every guardrail and stays inside the safety ladder, use it (target, field, value, rationale), and record where it disagrees with the rules. Put its causal narrative and its reading of the commit (mistake or deliberate mitigation) on the Diagnose tab. Run the demo with <code>reasoning: llm</code>, not the default <code>rules</code>.</li>
+    <li><strong>Stop showing invented confidence numbers.</strong> <span class="mins">10 min</span><br>Attribution confidence is hard-coded (0.90–0.96 in <code>app/core/attribution.py</code>) and printed as percentages in the ruled-out text. Replace with the evidence count and kinds (for example "3 independent signals: UO at source, overflow counters, commit 597c940").</li>
+    <li><strong>Fix the README.</strong> <span class="mins">20 min</span><br>It says the demo password defaults to <code>chabagan-2026</code>; the code picks a random one, so a judge following it cannot log in. It does not mention the live mesh, GitOps controller, watcher, the new <code>ALLOW_HEADER_AUTH</code> rule, the terminals to start, or that an AI coding assistant was used (the deliverable asks for attribution).</li>
+    <li><strong>Closure must follow a measured recovery.</strong> <span class="mins">20 min</span><br>An operator can tick "symptom resolved" and close while the indicator still burns. Require the measured verification whenever counters exist; label manual verification as operator-asserted for recorded scenarios.</li>
+    <li><strong>Make <code>pytest</code> green on any machine.</strong> <span class="mins">5 min</span><br><code>test_live_ollama_gemma4_reasoning_on_scenario_a</code> has no skip guard and fails without a warm Ollama. Skip it unless <code>RUN_LIVE_LLM_TESTS=1</code>.</li>
+    <li><strong>Commit, merge and name the freeze commit.</strong> <span class="mins">10 min</span><br>The security fix and the training fixes are uncommitted. Tonight's work sits on branches, not <code>main</code>, in both repos. Give judges one commit hash per repo.</li>
+    <li><strong>The fine-tuned model: in by 06:30 with an eval report, or out.</strong><br>A model changed after 08:00 is prohibited. Only show it with <code>training/eval_model.py</code> results beside the base model.</li>
+    <li><strong>Rehearse who explains what.</strong> The readiness check asks that <q>every member can explain their contribution</q>. Much of tonight's code was AI-written; each owner should be able to walk through their part without notes.</li>
+  </ol>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>AI integration: the deciding risk</h2>
+  <p>The statement names four places where <q>AI is genuinely load-bearing, and a rule cannot do the job</q>, and the FAQ adds: <q>Rule-only attribution with a chat box bolted on does not satisfy this.</q></p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Load-bearing place</th><th>What CHA-BAGAN does</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>Read unstructured proxy logs and map them to mesh failure modes</td><td>Rules match <code>response_flags</code> and reporter. No model reads the log text.</td><td class="v fail">Fail</td></tr>
+      <tr><td>Read a config diff and the commit to judge intent (mistake or mitigation)</td><td>Human-recency window and an <code>EMERGENCY-</code> regex. Sound safety rules, but no reading of intent.</td><td class="v fail">Fail</td></tr>
+      <tr><td>Correlate a trace to the right owner</td><td>Rules over reporter and upstream counters; the near-named fx-rates trap is handled by labels.</td><td class="v risk">Rules only</td></tr>
+      <tr><td>Operator narrative with calibrated uncertainty</td><td>The model writes a rationale, now stored in the Agent log. The plan it proposes is validated and then discarded (<code>pipeline.py</code> uses <code>propose_ladder_actions</code> regardless).</td><td class="v risk">Shown, not used</td></tr>
+      <tr><td>Chat assistant</td><td>Grounded, read-only, cites sources, resisted an injection test. The statement: <q>A general chat interface that can answer questions … but cannot drive the workflow does not satisfy any requirement.</q></td><td class="v risk">0 marks; demo it last, never as "the AI"</td></tr>
+      <tr><td>Guardrails around the model (R16, scenarios Q and R)</td><td>Five layers in code; malformed JSON, invented IDs, out-of-policy actions and loops rejected; tested.</td><td class="v pass">Strong</td></tr>
+      <tr><td>AI unavailable</td><td>Input preserved, NEEDS_REVIEW, circuit breaker to rules, labelled degraded mode.</td><td class="v pass">Pass</td></tr>
+      <tr><td>Confidence rule</td><td>Hard-coded 0.90–0.96 shown as percentages. The statement: <q>Do not present an invented percentage as a calibrated probability.</q></td><td class="v fail">Fail</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Everything else, criterion by criterion</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Area</th><th>Rule</th><th>Evidence</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>R1–R6 core chain</td><td>Minimum complete build</td><td>Scenarios A–H verified through the API tonight; organiser checks pass; closure refused without verification.</td><td class="v pass">Pass</td></tr>
+      <tr><td>Scenarios I–R and 10 variants</td><td>Section 21</td><td>All produce the expected behaviour; M now measures cause vs symptom. N names one slow route where the brief says two (fixture has one).</td><td class="v pass">Pass</td></tr>
+      <tr><td>Zero hard-coding</td><td><q>a platform that pattern-matches on REQ-00001 scores nothing</q></td><td>AST audit and a regenerated-seed run in the test suite; it caught two literals tonight.</td><td class="v pass">Pass</td></tr>
+      <tr><td>Hexagonal core, patterns, ADRs, C4</td><td>Section 19 (mandatory)</td><td>Architecture test, 10 patterns, 5 ADRs, C4 diagrams.</td><td class="v pass">Pass</td></tr>
+      <tr><td>Live adapter swap</td><td><q>switch one port to a second adapter by configuration only</q></td><td>Top bar and Settings swap telemetry, reasoning and remediation live.</td><td class="v pass">Pass</td></tr>
+      <tr><td>R7 / R9 / R13 live telemetry</td><td>Real Collector, queries, self-observability</td><td>Kolapata emits Istio-style metrics through a real Collector; live incidents built from Prometheus, Loki, Tempo and Git history.</td><td class="v pass">Pass</td></tr>
+      <tr><td>R11 GitOps Saga</td><td>Revert PR, human approval, sync confirmed, verify</td><td>Real field-level PRs on GitHub, merged by a human with a code, controller sync confirmed, measured verification.</td><td class="v pass">Strong</td></tr>
+      <tr><td>R17 HA and chaos</td><td>Kill an API instance mid-incident</td><td>Drill passed tonight. The mandatory chaos test also kills the worker, Collector and <em>LLM adapter</em> mid-incident in one run; that combined run is not shown.</td><td class="v risk">Partial</td></tr>
+      <tr><td>14A rolling release and rollback of your own app</td><td><q>The rollback path is the same code path the platform uses for R5</q></td><td>Not demonstrated.</td><td class="v risk">Missing</td></tr>
+      <tr><td>14B latency claims</td><td><q>A target without a measurement method is not a result</q></td><td>No measured route, percentile, concurrency and method written down.</td><td class="v risk">Missing</td></tr>
+      <tr><td>Closure</td><td><q>A human cannot mark an incident resolved while its indicator is still burning</q></td><td>Manual checkboxes allow it.</td><td class="v fail">Fail</td></tr>
+      <tr><td>Security</td><td>Production-shaped system</td><td>Any caller could act as <code>sre-oncall</code> with no login or a fake header. Fixed tonight (fail closed, tests added) but not committed.</td><td class="v risk">Fixed, uncommitted</td></tr>
+      <tr><td>Credentials</td><td><q>Do not commit credentials</q></td><td><code>.env</code> ignored and an example provided. A lab-PC key sat in <code>training/build_dataset.py</code>; removed tonight, never committed.</td><td class="v pass">Pass</td></tr>
+      <tr><td>README deliverable</td><td>Setup, roles, seed steps, AI approach, dependencies, attribution, limitations</td><td>Wrong demo password, missing live mesh / GitOps / auth setup, no AI-assistant attribution.</td><td class="v fail">Fail</td></tr>
+      <tr><td>Tests</td><td>At least one meaningful automated test</td><td>80 pass; one live-model test fails wherever Ollama is not warm.</td><td class="v risk">Fix guard</td></tr>
+      <tr><td>Readiness: teammate can start it from the README</td><td>Final readiness check</td><td>Four terminals, two repos, Docker, Ollama, GitHub token: not written down end to end.</td><td class="v fail">Fail</td></tr>
+      <tr><td>Readiness: frozen commit identifiable</td><td>Final readiness check</td><td>Work is on feature branches in two repos; nothing named as the freeze commit.</td><td class="v risk">Do at 07:45</td></tr>
+      <tr><td>Freeze rule and the fine-tuned model</td><td>No changes to <q>models</q> after 08:00</td><td>QLoRA training started around 03:00 on an empty dataset; no evaluation yet.</td><td class="v risk">High risk</td></tr>
+      <tr><td>Synthetic data only</td><td><q>Do not collect real personal, customer or production data</q></td><td>Kolapata Pay identities and merchants are fictional and documented.</td><td class="v pass">Pass</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap grid">
+  <div>
+    <h2>Demo risks on the day</h2>
+    <p><strong>Network.</strong> Kolapata uses Neon, CockroachDB and Upstash in the cloud, and GitHub for PRs. Lab Wi-Fi failing breaks the live part. Keep recorded scenarios A–R ready and say so.</p>
+    <p><strong>Latency.</strong> The local model takes about 20–25 s per analysis; GitHub checks take 1–4 minutes per PR. Pre-open a PR before judges arrive rather than waiting on CodeRabbit live.</p>
+    <p><strong>Moving parts.</strong> Docker stack, HA stack, controller, mesh, CHA-BAGAN, Ollama: one checklist, one person owns it.</p>
+  </div>
+  <div>
+    <h2>What is genuinely strong</h2>
+    <p>Real GitOps remediation with a human merge and measured verification is rare at a hackathon, and it is the exact story of Decision 3. The safety chain refusing on real data (human recency, self-heal) is the behaviour the FAQ says judges look for: <q>whether your refusal is genuine</q>. Guardrails, zero hard-coding and the live Istio-style mesh are all demonstrable in minutes.</p>
+    <p class="small">Lead the demo with those. Present the chat as a convenience, not as the AI.</p>
+  </div>
+</div></section>
+
+<script>{
+  const areas=[
+    {n:'Functionality (R1–R17, scenarios)',now:17,after:19},
+    {n:'Implementation quality',now:16,after:19},
+    {n:'AI integration',now:8,after:15},
+    {n:'Innovation',now:17,after:19},
+  ];
+  const max=21.25;
+  document.getElementById('score').innerHTML=areas.map(a=>`<div class="row"><div class="lab"><span>${a.n}</span><span>${a.now} → ${a.after} / ~21</span></div><div class="bar" role="img" aria-label="${a.n}: about ${a.now} now, ${a.after} after fixes, of about 21"><i style="width:${(a.after/max*100).toFixed(1)}%"></i><b style="width:${(a.now/max*100).toFixed(1)}%"></b></div></div>`).join('');
+}</script>
+</body>
+</html>

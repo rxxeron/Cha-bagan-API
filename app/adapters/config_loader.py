@@ -403,6 +403,8 @@ def load_adapters_config(config_dir: Optional[Path | str] = None) -> Dict[str, A
             "LLM_NUM_CTX", dotenv, int(llm_raw.get("num_ctx", 4096))
         ),
         "format": _env_or_dotenv("LLM_FORMAT", dotenv, str(llm_raw.get("format", "json"))),
+        "think": bool(llm_raw.get("think", False)),
+        "use_system_prompt": bool(llm_raw.get("use_system_prompt", True)),
         "supported_local_models": list(llm_raw.get("supported_local_models") or []),
     }
 
@@ -647,7 +649,7 @@ class ConfigManager:
     ) -> Dict[str, Any]:
         """Swap active adapters (telemetry, reasoning, remediation, reading_mode) at runtime."""
         valid_values = {
-            "telemetry": {"fixture", "stack", "live"},
+            "telemetry": {"fixture", "stack", "live", "mesh"},
             "reasoning": {"rules", "llm", "fault"},
             "remediation": {"simulated", "git_pr", "gitops"},
             "store": {"sqlite", "postgres", "memory"},

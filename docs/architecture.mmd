@@ -1,0 +1,78 @@
+flowchart LR
+    %% ============ KOLAPATA PAY ============
+    subgraph KP["① Kolapata Pay — simulated FinTech (Python)"]
+        direction TB
+        GW["🚪 Ingress / Egress Gateway"]
+        PAY["💳 Payment API<br/>/v1/payments · /payout"]
+        LED["📒 Ledger Service"]
+        FR["🛡 Fraud / Risk"]
+        OTH["⚙️ Other services"]
+        MESH["🕸 Istio Mesh Config<br/>DestinationRule · retries · maxConnections"]
+        GOC["🔁 GitOps Controller :9108"]
+        GW --> PAY
+        PAY --> LED & FR & OTH
+        GOC -- syncs --> MESH
+        MESH -. governs .-> PAY & LED
+    end
+
+    subgraph OBS["📡 Telemetry"]
+        OTEL["OTel Collector"] --> PROM["Prometheus"] & LOKI["Loki"] & TEMPO["Tempo"]
+    end
+    KP -- "metrics · logs · traces" --> OTEL
+
+    GH[("🐙 GitHub repo<br/>k8s/istio-mesh.yaml")]
+    GH -- pull --> GOC
+
+    %% ============ CHA BAGAN ============
+    subgraph CB["② CHA-BAGAN OPS AI"]
+        direction TB
+        W["⏱ Live Watch Worker<br/>every 30 s — SLO burn check"]
+        subgraph AG["🤖 Agent — 8-stage pipeline"]
+            direction LR
+            S1[Collect] --> S2[Observe] --> S3[Correlate] --> S4[Attribute] --> S5[Decide] --> S6[Remediate] --> S7[Verify] --> S8[Learn]
+        end
+        LLM["🧠 Reasoning<br/>Rules / Ollama LLM"]
+        subgraph SG["🛡 Safety Gate Chain (code)"]
+            direction LR
+            G1[Human Recency] --> G2[Emergency] --> G3[Self-Heal] --> G4[Sync Window] --> G5[Idempotency] --> G6[Blast Radius] --> G7[Autonomy] --> G8[Approval]
+        end
+        API["⚡ FastAPI ×2 behind nginx :8080"]
+        DB[("🗄 Event Store + Outbox<br/>SQLite / Postgres")]
+        OW["📤 Outbox Worker<br/>at-most-once"]
+
+        W -- "SLO burning" --> S1
+        S4 <-. propose / verify .-> LLM
+        S5 --> SG
+        SG -- pass --> S6
+        AG -- "audit events" --> DB
+        API <--> DB
+        DB --> OW
+    end
+
+    PROM & LOKI & TEMPO --> W
+    GOC -- "change events (who / when)" --> S1
+    OW -- "open fix PR" --> GH
+
+    %% ============ HUMAN ============
+    subgraph HU["③ Human — SRE / On-call"]
+        UI["🖥 Svelte Command Center"]
+        H["👤 Confirm · Approve · Merge · Close<br/>⛔ Kill switch · 🎚 Autonomy"]
+        UI <--> H
+    end
+    API <-- "REST + SSE" --> UI
+    H -- "merge PR" --> GH
+
+    %% ============ SCENARIOS ============
+    SG -. "Scenario A: SEV-1, autonomy too low<br/>→ wait for human approval" .-> UI
+    G1 -. "Scenario F: human EMERGENCY change 22 min ago<br/>→ agent refuses, human takes over" .-> UI
+
+    classDef kp fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef cb fill:#ffedd5,stroke:#ea580c,color:#7c2d12
+    classDef gate fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef hu fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef ext fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class GW,PAY,LED,FR,OTH,MESH,GOC kp
+    class W,S1,S2,S3,S4,S5,S6,S7,S8,LLM,API,DB,OW cb
+    class G1,G2,G3,G4,G5,G6,G7,G8 gate
+    class UI,H hu
+    class OTEL,PROM,LOKI,TEMPO,GH ext

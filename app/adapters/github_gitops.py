@@ -21,6 +21,7 @@ import base64
 import os
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -152,6 +153,13 @@ class GitHubPullRequestRemediationAdapter:
         self._fallback = SimulatedClusterRemediationAdapter()
         self._lock = threading.Lock()
         self.pr_artifacts: Dict[str, Dict[str, Any]] = {}
+        self._code_cache: Dict[str, Dict[str, Any]] = {}
+        # Live work log per incident, so the UI can show each step while the agent writes the fix.
+        self.progress: Dict[str, List[Dict[str, Any]]] = {}
+        try:
+            self._pace = max(0.0, float(os.environ.get("GITOPS_PROGRESS_PACE_SECONDS", "0")))
+        except ValueError:
+            self._pace = 0.0
 
     @property
     def adapter_name(self) -> str:
@@ -244,6 +252,17 @@ class GitHubPullRequestRemediationAdapter:
         return "\n".join(lines)
 
     # -- RemediationPort --------------------------------------------------------
+    def _emit(self, incident_id: str, step: str, detail: str, status: str = "done", **extra: Any) -> None:
+        event = {"step": step, "detail": detail, "status": status, "at": time.time(), **extra}
+        with self._lock:
+            self.progress.setdefault(incident_id, []).append(event)
+        if self._pace and status != "error":
+            time.sleep(self._pace)
+
+    def progress_for(self, incident_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            return list(self.progress.get(incident_id, []))
+
     def execute_action(
         self,
         action: RecoveryAction,
@@ -260,6 +279,11 @@ class GitHubPullRequestRemediationAdapter:
             return result
         kind, name = split
         branch = self._branch_for(action)
+        inc_id = str(ctx.get("incident_id", "unknown"))
+        if not action.dry_run:
+            with self._lock:
+                self.progress[inc_id] = []
+            self._emit(inc_id, "start", f"Plan approved. Starting work on {kind}/{name}: set {field} to {new_value}.")
 
         try:
             # Idempotent replay: the branch name is derived from the idempotency key.
@@ -273,9 +297,13 @@ class GitHubPullRequestRemediationAdapter:
             file_resp.raise_for_status()
             file_json = file_resp.json()
             current = base64.b64decode(file_json["content"]).decode("utf-8")
+            if not action.dry_run:
+                self._emit(inc_id, "read", f"Read {self.manifest_path} from {self.repo}@{self.base_branch} ({len(current.splitlines())} lines).")
             try:
                 patched, old_value = patch_yaml_field(current, kind, name, field, new_value)
             except YamlPatchError as exc:
+                if not action.dry_run:
+                    self._emit(inc_id, "write", f"Could not patch the manifest: {exc}", status="error")
                 return self._failure(action, f"Cannot build GitOps patch: {exc}")
             if old_value == new_value:
                 return RemediationResult(
@@ -298,6 +326,11 @@ class GitHubPullRequestRemediationAdapter:
                     details={"adapter": "gitops", "repo": self.repo, "branch": branch, "diff": diff},
                     provenance="implemented",
                 )
+            self._emit(
+                inc_id, "write",
+                f"Wrote the fix in {self.manifest_path}: {kind}/{name} {field} {old_value} -> {new_value}.",
+                code=diff, file=self.manifest_path,
+            )
 
             base_ref = self._call("GET", f"/repos/{self.repo}/git/ref/heads/{self.base_branch}")
             base_ref.raise_for_status()
@@ -305,6 +338,7 @@ class GitHubPullRequestRemediationAdapter:
             ref_resp = self._call("POST", f"/repos/{self.repo}/git/refs", json={"ref": f"refs/heads/{branch}", "sha": base_sha})
             if ref_resp.status_code not in (201, 422):  # 422: branch already exists from an interrupted attempt
                 ref_resp.raise_for_status()
+            self._emit(inc_id, "branch", f"Created branch {branch} from {self.base_branch} ({base_sha[:7]}).")
 
             commit_message = (
                 f"fix(mesh): set {kind}/{name} {field} {old_value} -> {new_value}\n\n"
@@ -322,6 +356,7 @@ class GitHubPullRequestRemediationAdapter:
             )
             put_resp.raise_for_status()
             commit_sha = put_resp.json()["commit"]["sha"]
+            self._emit(inc_id, "commit", f"Committed and pushed {commit_sha[:7]} to {branch}.", commit=commit_sha[:7])
 
             pr_resp = self._call(
                 "POST",
@@ -343,12 +378,17 @@ class GitHubPullRequestRemediationAdapter:
                 "diff": diff,
                 "strategy": "targeted_field_patch",
             }
+            self._emit(
+                inc_id, "pr", f"Opened pull request #{pr['number']} on {self.repo}. CI and a human review gate the merge.",
+                pr_url=pr["html_url"], pr_number=pr["number"],
+            )
             with self._lock:
                 self.pr_artifacts[action.id] = artifact
             result = self._result_from_pr(action, pr, replayed=False, extra=artifact)
             result.commit_sha = commit_sha[:7]
             return result
         except (httpx.HTTPError, RuntimeError, KeyError) as exc:
+            self._emit(inc_id, "error", f"Stopped: {type(exc).__name__}: {exc}", status="error")
             return self._failure(action, f"GitOps PR could not be opened: {type(exc).__name__}: {exc}", {"branch": branch})
 
     def compensate_action(
@@ -378,18 +418,176 @@ class GitHubPullRequestRemediationAdapter:
         except (httpx.HTTPError, RuntimeError) as exc:
             return self._failure(action, f"Compensation failed: {exc}", {"branch": branch})
 
+    def list_pull_requests(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Recent PRs on the mesh config repo (read-only)."""
+        resp = self._call("GET", f"/repos/{self.repo}/pulls", params={"state": "all", "per_page": max(1, min(limit, 50))})
+        resp.raise_for_status()
+        out: List[Dict[str, Any]] = []
+        for pr in resp.json():
+            out.append(
+                {
+                    "number": pr.get("number"),
+                    "title": pr.get("title"),
+                    "url": pr.get("html_url"),
+                    "state": "merged" if pr.get("merged_at") else pr.get("state"),
+                    "author": (pr.get("user") or {}).get("login"),
+                    "branch": (pr.get("head") or {}).get("ref"),
+                    "created_at": pr.get("created_at"),
+                    "merged_at": pr.get("merged_at"),
+                    "by_platform": str((pr.get("head") or {}).get("ref", "")).startswith(f"{self.branch_prefix}/"),
+                }
+            )
+        return out
+
+    # -- PR checks and human merge --------------------------------------------
+    def _checks_for(self, sha: str) -> List[Dict[str, Any]]:
+        checks: List[Dict[str, Any]] = []
+        try:
+            runs = self._call("GET", f"/repos/{self.repo}/commits/{sha}/check-runs")
+            if runs.status_code == 200:
+                for run in runs.json().get("check_runs", []):
+                    state = run.get("conclusion") or run.get("status") or "pending"
+                    checks.append({"name": run.get("name"), "state": "pending" if state in ("queued", "in_progress") else state, "url": run.get("html_url")})
+            combined = self._call("GET", f"/repos/{self.repo}/commits/{sha}/status")
+            if combined.status_code == 200:
+                for st in combined.json().get("statuses", []):
+                    checks.append({"name": st.get("context"), "state": st.get("state"), "url": st.get("target_url")})
+        except (httpx.HTTPError, RuntimeError):
+            pass
+        return checks
+
+    def merge_pr(self, action: RecoveryAction, merged_for: str, reason: str) -> Dict[str, Any]:
+        """Merge this action's PR through GitHub's own merge API, so branch protection still applies."""
+        branch = self._branch_for(action)
+        pr = self._existing_pr(branch)
+        if not pr:
+            return {"merged": False, "message": f"No PR found for branch {branch}"}
+        if pr.get("merged_at"):
+            return {"merged": True, "already": True, "pr_number": pr["number"], "merge_commit_sha": pr.get("merge_commit_sha")}
+        if pr.get("state") != "open":
+            return {"merged": False, "message": f"PR #{pr['number']} is {pr.get('state')}"}
+        resp = self._call(
+            "PUT",
+            f"/repos/{self.repo}/pulls/{pr['number']}/merge",
+            json={
+                "merge_method": "merge",
+                "commit_title": f"Merge PR #{pr['number']} (approved in CHA-BAGAN by {merged_for})",
+                "commit_message": reason or "Human-approved GitOps remediation",
+            },
+        )
+        if resp.status_code == 200:
+            body = resp.json()
+            return {"merged": True, "pr_number": pr["number"], "merge_commit_sha": body.get("sha"), "message": body.get("message")}
+        try:
+            msg = resp.json().get("message", resp.text)
+        except ValueError:
+            msg = resp.text
+        return {"merged": False, "pr_number": pr["number"], "http_status": resp.status_code, "message": msg}
+
     # -- Sync status (merge -> controller sync) -------------------------------
+    _PATCH_LIMIT = 6000
+
+    def _files_of(self, files: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "filename": f.get("filename"),
+                "status": f.get("status"),
+                "additions": f.get("additions"),
+                "deletions": f.get("deletions"),
+                "patch": (f.get("patch") or "")[: self._PATCH_LIMIT],
+            }
+            for f in files
+        ]
+
+    def _pr_code(self, pr_number: int, head_sha: str) -> Dict[str, Any]:
+        """The fix as pushed: commits on the PR branch and the PR's file diff (cached per head commit)."""
+        key = f"pr:{pr_number}:{head_sha}"
+        with self._lock:
+            if key in self._code_cache:
+                return self._code_cache[key]
+        out: Dict[str, Any] = {}
+        try:
+            commits = self._call("GET", f"/repos/{self.repo}/pulls/{pr_number}/commits")
+            if commits.status_code == 200:
+                out["fix_commits"] = [
+                    {
+                        "sha": c.get("sha"),
+                        "message": (c.get("commit") or {}).get("message"),
+                        "author": ((c.get("commit") or {}).get("author") or {}).get("name"),
+                        "date": ((c.get("commit") or {}).get("author") or {}).get("date"),
+                        "html_url": c.get("html_url"),
+                    }
+                    for c in commits.json()
+                ]
+            files = self._call("GET", f"/repos/{self.repo}/pulls/{pr_number}/files")
+            if files.status_code == 200:
+                out["fix_files"] = self._files_of(files.json())
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            return {"code_error": str(exc)}
+        with self._lock:
+            self._code_cache[key] = out
+        return out
+
+    def _commit_code(self, sha: str) -> Dict[str, Any]:
+        """The attributed culprit commit with its real diff (cached: a commit never changes)."""
+        key = f"commit:{sha}"
+        with self._lock:
+            if key in self._code_cache:
+                return self._code_cache[key]
+        try:
+            resp = self._call("GET", f"/repos/{self.repo}/commits/{sha}")
+        except (httpx.HTTPError, RuntimeError) as exc:
+            return {"sha": sha, "error": str(exc)}
+        if resp.status_code != 200:
+            return {"sha": sha, "error": f"commit not found in {self.repo} (HTTP {resp.status_code})"}
+        c = resp.json()
+        out = {
+            "sha": c.get("sha"),
+            "message": (c.get("commit") or {}).get("message"),
+            "author": ((c.get("commit") or {}).get("author") or {}).get("name"),
+            "date": ((c.get("commit") or {}).get("author") or {}).get("date"),
+            "html_url": c.get("html_url"),
+            "files": self._files_of(c.get("files") or []),
+        }
+        with self._lock:
+            self._code_cache[key] = out
+        return out
+
     def sync_status(self, action: RecoveryAction) -> Dict[str, Any]:
         """Report PR merge state and whether the GitOps controller has synced the merge."""
         branch = self._branch_for(action)
         status: Dict[str, Any] = {"branch": branch, "repo": self.repo}
+        with self._lock:
+            artifact = dict(self.pr_artifacts.get(action.id) or {})
+        if artifact:
+            status["agent_diff"] = artifact.get("diff")
+            status["agent_commit_sha"] = artifact.get("commit_sha")
         try:
             pr = self._existing_pr(branch)
         except (httpx.HTTPError, RuntimeError) as exc:
             return {**status, "error": str(exc)}
         if not pr:
             return {**status, "pr": None}
+        try:  # the list endpoint omits merged_by; the single-PR endpoint has it
+            detail = self._call("GET", f"/repos/{self.repo}/pulls/{pr['number']}")
+            if detail.status_code == 200:
+                pr = detail.json()
+        except (httpx.HTTPError, RuntimeError):
+            pass
         merge_sha = pr.get("merge_commit_sha") if pr.get("merged_at") else None
+        head_sha = (pr.get("head") or {}).get("sha", "")
+        # What the agent wrote and pushed: the PR's commits and its real file diff from GitHub.
+        status.update(self._pr_code(pr["number"], head_sha))
+        # What it attributed the incident to: the culprit commit's real diff.
+        cause_sha = str(action.parameters.get("commit_sha") or "")
+        if cause_sha:
+            status["cause"] = self._commit_code(cause_sha)
+        status["title"] = pr.get("title")
+        status["head_sha"] = head_sha
+        status["checks"] = self._checks_for(head_sha) if head_sha else []
+        status["checks_passed"] = bool(status["checks"]) and all(
+            c["state"] in ("success", "neutral", "skipped") for c in status["checks"]
+        )
         status.update(
             {
                 "pr_number": pr["number"],

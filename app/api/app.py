@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import time
@@ -28,6 +29,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from app.api.schemas import (
     AdapterConfigUpdateRequest,
@@ -37,7 +39,9 @@ from app.api.schemas import (
     AutonomyUpdateRequest,
     ClosureRequest,
     CreatePlanRequest,
+    DismissRequest,
     ExecuteActionRequest,
+    GitOpsMergeRequest,
     IncidentPatchRequest,
     KillSwitchRequest,
     LoginRequest,
@@ -209,6 +213,7 @@ SEEDED_OPERATOR_ACCOUNTS: Tuple[Dict[str, str], ...] = (
         "display_name": "Rafiqul Haque",
         "role": "service-owner",
         "team": "Payments Service Owner",
+        "owns_team": "TEAM-PAYMENTS",
         "demo_hint": "Approve, update SLO, verify & close (cannot execute or toggle kill switch)",
     },
     {
@@ -234,6 +239,7 @@ def _build_user_profile(account: Dict[str, str]) -> Dict[str, Any]:
         "display_name": account["display_name"],
         "role": role,
         "team": account["team"],
+        "owns_team": account.get("owns_team", ""),
         "permissions": _role_permissions_flags(role),
         "demo_hint": account["demo_hint"],
     }
@@ -300,19 +306,75 @@ def _holders_of(permission: str) -> str:
     return ", ".join(holders)
 
 
+ANONYMOUS_ROLE = "anonymous"  # no permissions at all
+
+
+def _header_auth_enabled() -> bool:
+    """Trust X-Actor-Role / X-Actor-Id headers only when explicitly enabled (tests, local scripts)."""
+    return os.environ.get("ALLOW_HEADER_AUTH", "").strip().lower() in ("1", "true", "yes")
+
+
+def _get_revoked_tokens(request: Request) -> Set[str]:
+    """Return revoked token JTIs from both local process state and shared HA store."""
+    local: Set[str] = getattr(request.app.state, "revoked_tokens", set())
+    container = getattr(request.app.state, "container", None)
+    store = _get_store(container) if container is not None else None
+    if store is None or not hasattr(store, "get_runtime_state"):
+        return local
+    try:
+        entry = store.get_runtime_state("revoked_tokens")
+        if entry is not None:
+            data, _ = entry
+            if isinstance(data, dict):
+                now = int(time.time())
+                shared = {str(jti) for jti, exp in data.items() if int(exp or 0) >= now}
+                if shared:
+                    return local | shared
+    except Exception:  # noqa: BLE001
+        pass
+    return local
+
+
+def _revoke_token(request: Request, jti: str, exp: int) -> None:
+    """Persist token revocation both locally and in shared HA runtime_state."""
+    request.app.state.revoked_tokens.add(jti)
+    container = getattr(request.app.state, "container", None)
+    store = _get_store(container) if container is not None else None
+    if store is None or not hasattr(store, "set_runtime_state"):
+        return
+    try:
+        now = int(time.time())
+        existing: Dict[str, int] = {}
+        entry = store.get_runtime_state("revoked_tokens")
+        if entry is not None and isinstance(entry[0], dict):
+            existing = {str(k): int(v or 0) for k, v in entry[0].items() if int(v or 0) >= now}
+        existing[jti] = max(int(exp or 0), now + 60)
+        store.set_runtime_state("revoked_tokens", existing)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def resolve_actor(
     request: Request,
     body_actor: Optional[str] = None,
     body_role: Optional[str] = None,
 ) -> Tuple[str, str, bool]:
-    """Return (actor_id, role, is_human) from Bearer token, or X-Actor-Role/X-Actor-Id headers."""
+    """Return (actor_id, role, is_human).
+
+    Fail closed: identity comes from a signed Bearer token issued by /auth/login. Without one the caller
+    is anonymous and holds no permissions. Self-declared X-Actor-Role / X-Actor-Id headers are honoured
+    only when ALLOW_HEADER_AUTH is set (automated tests and local drill scripts), never by default.
+    """
     bearer = _extract_bearer_token(request)
     if bearer:
-        revoked: Set[str] = getattr(request.app.state, "revoked_tokens", set())
+        revoked = _get_revoked_tokens(request)
         claims = _verify_bearer_token(bearer, revoked)
-        role = str(claims.get("role", "sre-oncall")).lower()
+        role = str(claims.get("role", ANONYMOUS_ROLE)).lower()
         actor = str(claims.get("actor_id", claims.get("sub", role)))
         return actor, role, role in HUMAN_ROLES
+
+    if not _header_auth_enabled():
+        return ANONYMOUS_ROLE, ANONYMOUS_ROLE, False
 
     header_role = (request.headers.get("X-Actor-Role") or "").strip().lower()
     header_actor = (request.headers.get("X-Actor-Id") or "").strip()
@@ -541,6 +603,52 @@ def _get_notifications(container: Any) -> Any:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Audit ledger helpers: every request, denial and setting change is written to the DB
+# ---------------------------------------------------------------------------
+
+_AUDIT_SKIP_PREFIXES = ("/assets", "/ui", "/favicon", "/metrics", "/healthz", "/readyz", "/events")
+_AUDIT_ALWAYS_READ = ("/audit-log/export", "/pir")
+_AUDIT_MAX_BODY = 16_384
+
+
+def _audit_reads_enabled() -> bool:
+    return os.environ.get("AUDIT_LOG_READS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _outcome_for_status(status: int) -> str:
+    if status in (401, 403):
+        return "denied"
+    if status >= 500:
+        return "error"
+    if status >= 400:
+        return "rejected"
+    return "success"
+
+
+def _request_identity(request: Request) -> Tuple[str, str]:
+    try:
+        actor, role, _ = resolve_actor(request)
+        return actor, role
+    except Exception:  # invalid/expired token
+        return "invalid-token", ANONYMOUS_ROLE
+
+
+def ledger_record(request: Optional[Request], **fields: Any) -> None:
+    """Best-effort semantic ledger entry tied to the current request (auth, settings, agent control)."""
+    try:
+        if request is None:
+            return
+        store = _get_store(_get_container(request))
+        if not hasattr(store, "append_ledger"):
+            return
+        fields.setdefault("request_id", getattr(request.state, "request_id", ""))
+        fields.setdefault("client_ip", request.client.host if request.client else "")
+        store.append_ledger(**fields)
+    except Exception:  # noqa: BLE001
+        logger.exception("audit ledger write failed")
+
+
 def _now_iso(container: Any) -> str:
     clock = getattr(container, "clock", None)
     if clock is not None and hasattr(clock, "now_iso"):
@@ -579,7 +687,7 @@ def _telemetry_provenance(container: Any) -> str:
     cfg_mgr = _get_config_manager(container)
     if cfg_mgr is not None and hasattr(cfg_mgr, "get_adapters_config"):
         tel = str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
-        if tel in ("stack", "live"):
+        if tel in ("stack", "live", "mesh"):
             return "measured"
     return "simulated"
 
@@ -607,6 +715,14 @@ def _serialize_incident(inc: Incident, container: Any = None) -> Dict[str, Any]:
         data["indicator"] = None
 
     tel_prov = _telemetry_provenance(container) if container is not None else "simulated"
+    has_counters = False
+    if container is not None:
+        try:
+            mp = _get_metrics_port(container)
+            has_counters = bool(mp is not None and mp.get_counter_series())
+        except Exception:  # noqa: BLE001
+            has_counters = False
+    data["has_counter_telemetry"] = has_counters
     slo_prov = getattr(inc.slo_evaluation, "provenance", None) or "implemented"
     attr_prov = (
         getattr(inc.attribution, "provenance", None)
@@ -886,7 +1002,7 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
     firing_burn_incidents = [
         inc.id
         for inc in incidents
-        if inc.status != IncidentStatus.RESOLVED
+        if inc.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED)
         and inc.slo_evaluation is not None
         and inc.slo_evaluation.paging
     ]
@@ -955,7 +1071,7 @@ def _compute_alerts(container: Any) -> List[Dict[str, Any]]:
     # Alert 3: Self-heal controller revert conflict (Scenario G)
     self_heal_incidents: List[str] = []
     for inc in incidents:
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
             continue
         has_conflict = any(
             v.error_code == ErrorCode.SELF_HEAL_CONFLICT for v in inc.guardrail_verdicts
@@ -1036,7 +1152,7 @@ def _build_pir(inc: Incident) -> Dict[str, Any]:
         "",
         "## Root Cause Attribution",
         f"- **Attributed Cause**: {cause_summary}",
-        f"- **Confidence**: `{attr.confidence:.2f}`" if attr else "- **Confidence**: `0.00`",
+        (f"- **Evidence**: {len(attr.evidence)} linked items (no probability is claimed)" if attr else "- **Evidence**: none"),
         f"- **Change Event**: `{attr.change_event or 'None'}`" if attr else "- **Change Event**: `None`",
         "",
         "## Ruled-Out Hypotheses",
@@ -1278,6 +1394,72 @@ def _render_prometheus_metrics(request: Request, container: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _live_watch_tick(fastapi_app: FastAPI) -> Optional[str]:
+    """One pass of the live-mesh watcher. Returns the new incident ID, if one was opened.
+
+    It only detects: it opens an incident when the tier-1 page condition from slo.yaml is met
+    on live Prometheus data, and only if no live incident for that service is still open.
+    Approving, executing and merging stay with humans.
+    """
+    container = getattr(fastapi_app.state, "container", None)
+    if container is None:
+        return None
+    cfg_mgr = _get_config_manager(container)
+    if str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "")).lower() != "mesh":
+        return None
+    service = _default_service(container)
+    slo = cfg_mgr.get_slo(service)
+    store = _get_store(container)
+    for inc in store.list_incidents(service=service):
+        if inc.scenario == "live-mesh" and inc.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
+            return None
+    ladder = list(slo.burn_rate_ladder or [])
+    if not ladder:
+        return None
+    page = min(ladder, key=lambda w: w.tier)
+    window = f"{max(1, int(page.short_minutes))}m"
+    mesh = getattr(container, "mesh_telemetry", None)
+    if mesh is None:
+        return None
+    base = f'istio_requests_total{{reporter="destination",destination_service="{service}"'
+    query = (
+        f'sum(increase({base},response_code=~"5.."}}[{window}])) / '
+        f"sum(increase({base}}}[{window}]))"
+    )
+    try:
+        payload = mesh._http_get_json(f"{mesh.prometheus_url}/api/v1/query", params={"query": query})
+        result = (payload.get("data") or {}).get("result") or []
+        error_rate = float(result[0]["value"][1]) if result else 0.0
+    except Exception as exc:  # telemetry down: the watcher waits, it never guesses
+        logger.warning("live watch: query failed: %s", exc)
+        return None
+    threshold = (1.0 - slo.objective) * page.factor
+    firing = not math.isnan(error_rate) and error_rate > threshold
+    if hasattr(container, "record_activity"):
+        container.record_activity(
+            {
+                "at": datetime.now(timezone.utc).isoformat(),
+                "kind": "watch_check",
+                "service": service,
+                "actor": "live-watch",
+                "text": (
+                    f"{service}: {error_rate:.2%} errors over {window} "
+                    f"({'above' if firing else 'below'} the {threshold:.2%} page threshold)"
+                ),
+                "firing": firing,
+            }
+        )
+    if not firing:  # NaN or below page
+        return None
+    pipeline = _get_pipeline(container)
+    inc = pipeline.detect_and_process(service=service, slo_config=slo, scenario="live-mesh", actor="live-watch")
+    fastapi_app.state.event_broker.publish(
+        "scenario_completed", {"scenario_id": "live-mesh", "incident_id": inc.id, "source": "live-watch"}
+    )
+    logger.info("live watch: opened %s (error rate %.4f over %s)", inc.id, error_rate, window)
+    return inc.id
+
+
 def create_app(
     container: Any = None,
     config_dir: Optional[str | Path] = None,
@@ -1296,7 +1478,28 @@ def create_app(
                 )
             except Exception as exc:
                 logger.warning("Deferred runtime container init: %s", exc)
-        yield
+        watch_task: Optional[asyncio.Task[None]] = None
+        interval = float(os.environ.get("LIVE_WATCH_INTERVAL_SECONDS", "0") or 0)
+        container_ = getattr(fastapi_app.state, "container", None)
+        if interval > 0 and container_ is not None:
+            if hasattr(container_, "swap_adapters"):
+                container_.swap_adapters({"telemetry": "mesh"})
+
+            async def _watch_loop() -> None:
+                while True:
+                    try:
+                        await asyncio.to_thread(_live_watch_tick, fastapi_app)
+                    except Exception as exc:  # keep watching
+                        logger.warning("live watch tick failed: %s", exc)
+                    await asyncio.sleep(interval)
+
+            watch_task = asyncio.create_task(_watch_loop())
+            logger.info("live watch: every %.0fs on the live mesh", interval)
+        try:
+            yield
+        finally:
+            if watch_task is not None:
+                watch_task.cancel()
 
     api = FastAPI(
         title="CHA-BAGAN OPS AI",
@@ -1313,7 +1516,12 @@ def create_app(
     api.state.tracer = tracer
     api.state.revoked_tokens: Set[str] = set()
 
-    # CORS for Vite dev server & local stack
+    # CORS for Vite dev server & local/HA stack (never combine wildcard '*' with allow_credentials=True)
+    extra_origins = [
+        o.strip()
+        for o in os.environ.get("CORS_ALLOW_ORIGINS", "").split(",")
+        if o.strip() and o.strip() != "*"
+    ]
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -1321,30 +1529,128 @@ def create_app(
             "http://127.0.0.1:5173",
             "http://localhost:8000",
             "http://127.0.0.1:8000",
+            "http://localhost:8001",
+            "http://127.0.0.1:8001",
+            "http://localhost:8002",
+            "http://127.0.0.1:8002",
             "http://localhost:8080",
             "http://127.0.0.1:8080",
-            "*",
+            *extra_origins,
         ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
+    def _sync_shared_runtime_state(container: Any) -> None:
+        """Pull shared SLO, adapter, and kill-switch overrides written by peer HA API instances."""
+        store = _get_store(container)
+        cfg_mgr = _get_config_manager(container)
+        if store is None or cfg_mgr is None or not hasattr(store, "get_runtime_state"):
+            return
+        seen: Dict[str, str] = getattr(container, "_shared_state_ts", None) or {}
+        container._shared_state_ts = seen
+
+        try:
+            slo_entry = store.get_runtime_state("slo_overrides")
+            if slo_entry is not None:
+                slo_data, ts = slo_entry
+                if ts and seen.get("slo_overrides") != ts:
+                    for svc_name, svc_updates in slo_data.items():
+                        if isinstance(svc_updates, dict):
+                            cfg_mgr.update_slo(service=svc_name, updates=svc_updates, persist=False)
+                    seen["slo_overrides"] = ts
+
+            adp_entry = store.get_runtime_state("adapter_overrides")
+            if adp_entry is not None:
+                adp_data, ts = adp_entry
+                if ts and seen.get("adapter_overrides") != ts:
+                    if hasattr(container, "swap_adapters"):
+                        container.swap_adapters(adp_data)
+                    else:
+                        cfg_mgr.update_adapters(adp_data, persist=False)
+                    seen["adapter_overrides"] = ts
+
+            ks_entry = store.get_runtime_state("kill_switch")
+            if ks_entry is not None:
+                ks_data, ts = ks_entry
+                if ts and seen.get("kill_switch") != ts:
+                    if "active" in ks_data:
+                        cfg_mgr.update_autonomy(kill_switch=bool(ks_data["active"]))
+                    seen["kill_switch"] = ts
+        except Exception:  # noqa: BLE001
+            pass
+
     # HTTP metrics + OTel tracing middleware
     @api.middleware("http")
     async def observability_middleware(request: Request, call_next: Any) -> Any:
         start = time.perf_counter()
-        span_name = f"{request.method} {request.url.path}"
+        request_id = request.headers.get("X-Request-ID") or f"REQ-{uuid.uuid4().hex[:16]}"
+        request.state.request_id = request_id
+        path = request.url.path
+        if not path.startswith(("/assets/", "/healthz", "/metrics")) and path != "/":
+            _sync_shared_runtime_state(getattr(request.app.state, "container", None))
+        method = request.method.upper()
+        mutating = method in ("POST", "PUT", "PATCH", "DELETE")
+        body_obj: Any = None
+        if mutating and path not in ("/",):
+            raw = await request.body()
+            if raw:
+                try:
+                    body_obj = json.loads(raw[:_AUDIT_MAX_BODY])
+                except ValueError:
+                    body_obj = {"non_json_bytes": len(raw)}
+        span_name = f"{request.method} {path}"
         with tracer.start_as_current_span(span_name) as span:
             span.set_attribute("http.method", request.method)
-            span.set_attribute("http.target", request.url.path)
+            span.set_attribute("http.target", path)
             response = await call_next(request)
             elapsed = time.perf_counter() - start
             span.set_attribute("http.status_code", response.status_code)
             api.state.api_metrics.record_request(
-                request.method, request.url.path, response.status_code, elapsed
+                request.method, path, response.status_code, elapsed
             )
-            return response
+        response.headers["X-Request-ID"] = request_id
+
+        status = response.status_code
+        skip = method == "OPTIONS" or path.startswith(_AUDIT_SKIP_PREFIXES) or (
+            method == "GET" and "." in path.rsplit("/", 1)[-1]
+        )
+        always_read = method == "GET" and any(m in path for m in _AUDIT_ALWAYS_READ)
+        log_it = not skip and (mutating or status in (401, 403) or always_read or _audit_reads_enabled())
+        if log_it and method == "GET" and path == "/" :
+            log_it = False
+        if log_it:
+            actor, role = _request_identity(request)
+            details: Dict[str, Any] = {}
+            if request.url.query:
+                details["query"] = dict(request.query_params)
+            if body_obj is not None:
+                details["body"] = body_obj
+            fields = {
+                "category": "http",
+                "action": f"{method} {request.scope.get('route').path if request.scope.get('route') else path}",
+                "actor": actor,
+                "role": role,
+                "outcome": _outcome_for_status(status),
+                "request_id": request_id,
+                "method": method,
+                "path": path,
+                "status_code": status,
+                "duration_ms": int(elapsed * 1000),
+                "client_ip": request.client.host if request.client else "",
+                "user_agent": request.headers.get("user-agent", ""),
+                "incident_id": str((request.path_params or {}).get("incident_id", "")),
+                "summary": f"{actor} ({role}) {method} {path} -> {status}",
+                "details": details,
+            }
+            try:
+                store = _get_store(_get_container(request))
+                if hasattr(store, "append_ledger"):
+                    await run_in_threadpool(lambda: store.append_ledger(**fields))
+            except Exception:  # noqa: BLE001
+                logger.exception("audit ledger write failed for %s %s", method, path)
+        return response
 
     # -----------------------------------------------------------------------
     # Exception Handlers (exact examples/api/error-body.json shape)
@@ -1411,6 +1717,11 @@ def create_app(
         account = _ACCOUNTS_BY_USERNAME.get(username)
         expected_pw = _auth_demo_password()
         if account is None or not hmac.compare_digest(body.password, expected_pw):
+            ledger_record(
+                request, category="auth", action="login_failed", actor=username or "unknown",
+                outcome="denied", summary=f"Failed sign-in attempt for '{username}'.",
+                details={"username": username, "known_account": account is not None},
+            )
             raise HTTPException(
                 status_code=401,
                 detail="Invalid username or password. Select one of the 4 seeded operator accounts.",
@@ -1419,29 +1730,12 @@ def create_app(
         token, expires_at, claims = _sign_bearer_token(account)
         user_profile = _build_user_profile(account)
 
-        # Record login in audit store when available
-        try:
-            container = _get_container(request)
-            store = _get_store(container)
-            store.append_audit_event(
-                AuditEvent(
-                    id=f"EVT-{uuid.uuid4().hex[:10]}",
-                    entity_id="platform-auth",
-                    incident_id="platform-auth",
-                    event_type=AuditEventType.AUTONOMY_CHANGED,
-                    timestamp=_now_iso(container),
-                    actor=account["actor_id"],
-                    summary=f"Operator '{account['actor_id']}' ({account['role']}) signed in.",
-                    details={
-                        "action": "auth_login",
-                        "username": account["username"],
-                        "role": account["role"],
-                        "jti": claims["jti"],
-                    },
-                )
-            )
-        except Exception:
-            pass
+        ledger_record(
+            request, category="auth", action="login_succeeded", actor=account["actor_id"],
+            role=account["role"], outcome="success",
+            summary=f"Operator '{account['actor_id']}' ({account['role']}) signed in.",
+            details={"username": account["username"], "jti": claims["jti"], "expires_at": expires_at},
+        )
 
         return {
             "access_token": token,
@@ -1459,7 +1753,7 @@ def create_app(
                 status_code=401,
                 detail="Missing Authorization: Bearer <token> header.",
             )
-        claims = _verify_bearer_token(bearer, request.app.state.revoked_tokens)
+        claims = _verify_bearer_token(bearer, _get_revoked_tokens(request))
         account = _ACCOUNTS_BY_USERNAME.get(str(claims.get("sub", "")))
         if account is None:
             raise HTTPException(status_code=401, detail="Unknown operator account in token.")
@@ -1476,10 +1770,15 @@ def create_app(
         bearer = _extract_bearer_token(request)
         if bearer:
             try:
-                claims = _verify_bearer_token(bearer, request.app.state.revoked_tokens)
+                claims = _verify_bearer_token(bearer, _get_revoked_tokens(request))
                 jti = claims.get("jti")
                 if jti:
-                    request.app.state.revoked_tokens.add(str(jti))
+                    _revoke_token(request, str(jti), int(claims.get("exp", 0)))
+                ledger_record(
+                    request, category="auth", action="logout", actor=str(claims.get("actor_id", claims.get("sub", ""))),
+                    role=str(claims.get("role", "")), outcome="success", summary="Operator signed out; token revoked.",
+                    details={"jti": jti},
+                )
             except HTTPException:
                 pass
         return {"logged_out": True}
@@ -1493,10 +1792,14 @@ def create_app(
         container = _get_container(request)
         metrics_port = _get_metrics_port(container)
         services = metrics_port.get_services() if metrics_port else []
-        return {
-            "count": len(services),
-            "services": [serialize_domain(s) for s in services],
-        }
+        catalog = _service_catalog(container)
+        rows = []
+        for s in services:
+            row = serialize_domain(s)
+            if not row.get("owner"):
+                row["owner"] = catalog.get(row.get("id", ""), {}).get("owner", "")
+            rows.append(row)
+        return {"count": len(rows), "services": rows}
 
     @api.get("/slo")
     def get_slo_config(
@@ -1548,7 +1851,27 @@ def create_app(
 
         target_service = body.service or _default_service(container)
         updates = body.model_dump(exclude_none=True, exclude={"service"})
+        try:
+            slo_before = serialize_domain(cfg_mgr.get_slo(target_service))
+        except Exception:  # noqa: BLE001
+            slo_before = None
         updated_slo = cfg_mgr.update_slo(service=target_service, updates=updates, persist=False)
+        if hasattr(store, "set_runtime_state"):
+            existing = (store.get_runtime_state("slo_overrides") or ({}, ""))[0]
+            merged = dict(existing)
+            svc_ov = dict(merged.get(target_service) or {})
+            svc_ov.update(updates)
+            merged[target_service] = svc_ov
+            ts = store.set_runtime_state("slo_overrides", merged)
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["slo_overrides"] = ts
+        ledger_record(
+            request, category="config", action="slo_updated", actor=actor, role=role, outcome="success",
+            summary=f"SLO for {target_service} changed: {', '.join(sorted(updates)) or 'no fields'}",
+            details={"service": target_service, "changes": updates, "before": slo_before,
+                     "after": serialize_domain(updated_slo)},
+        )
 
         # Recompute SLO evaluation on stored incidents for this service without re-ingest
         recomputed: List[Dict[str, Any]] = []
@@ -1871,6 +2194,15 @@ def create_app(
         )
         return _serialize_incident(inc)
 
+    @api.get("/incidents/{incident_id}/work-log")
+    def get_work_log(request: Request, incident_id: str) -> Dict[str, Any]:
+        """Live steps the remediation agent has taken for this incident (read, write, branch, commit, PR)."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        adapter = _get_container(request).remediation
+        events = adapter.progress_for(incident_id.upper()) if hasattr(adapter, "progress_for") else []
+        return {"incident_id": incident_id, "events": events}
+
     @api.post("/incidents/{incident_id}/actions")
     def post_action(
         request: Request, incident_id: str, body: ExecuteActionRequest
@@ -1929,6 +2261,93 @@ def create_app(
             "actions": items,
         }
 
+    _merge_failures: Dict[str, List[float]] = {}
+    _MERGE_MAX_FAILURES = int(os.environ.get("MERGE_CODE_MAX_FAILURES", "5"))
+    _MERGE_LOCKOUT_SECONDS = float(os.environ.get("MERGE_CODE_LOCKOUT_SECONDS", "600"))
+
+    @api.post("/incidents/{incident_id}/gitops/merge")
+    def merge_incident_gitops_pr(
+        request: Request, incident_id: str, body: GitOpsMergeRequest
+    ) -> Dict[str, Any]:
+        """Human-only merge of this incident's GitOps PR, gated by a secret approval code.
+
+        The code is compared in constant time against MERGE_APPROVAL_CODE (environment only,
+        never stored, logged or returned). No code configured means merging here is disabled.
+        GitHub's own merge API is used, so branch protection and required checks still apply.
+        """
+        import hmac
+        import time as _time
+
+        actor, role, is_human = resolve_actor(request, body_actor=body.actor)
+        require_permission(role, "approve", human_only=True)
+        if not is_human:
+            raise DomainError(ErrorCode.UNAUTHORIZED, "Only a human operator can merge a GitOps PR.")
+        container = _get_container(request)
+        pipeline = _get_pipeline(container)
+        inc = _get_store(container).get_incident(incident_id)
+        if inc is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        if container.config_manager.get_agent_config().kill_switch:
+            raise DomainError(ErrorCode.APPROVAL_REQUIRED, "Kill switch is active; merging is blocked.")
+
+        now = _time.time()
+        recent = [t for t in _merge_failures.get(incident_id, []) if now - t < _MERGE_LOCKOUT_SECONDS]
+        _merge_failures[incident_id] = recent
+        if len(recent) >= _MERGE_MAX_FAILURES:
+            raise DomainError(
+                ErrorCode.UNAUTHORIZED,
+                "Too many wrong approval codes for this incident; merging is locked for now.",
+                detail=f"Try again after {int(_MERGE_LOCKOUT_SECONDS // 60)} minutes.",
+            )
+
+        expected = os.environ.get("MERGE_APPROVAL_CODE", "")
+        if not expected:
+            raise DomainError(
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "Merging from CHA-BAGAN is disabled: no approval code is configured on the server.",
+                detail="Set MERGE_APPROVAL_CODE in the server's environment, or merge the PR on GitHub.",
+            )
+        if not hmac.compare_digest(body.code.encode("utf-8"), expected.encode("utf-8")):
+            _merge_failures[incident_id].append(now)
+            pipeline.record_operator_event(
+                incident_id,
+                AuditEventType.GITOPS_MERGE_REFUSED,
+                actor,
+                f"GitOps merge refused for {actor}: wrong approval code",
+                details={"role": role, "action_id": body.action_id},
+            )
+            raise DomainError(ErrorCode.UNAUTHORIZED, "Wrong approval code; the PR was not merged.")
+
+        action = next(
+            (a for p in inc.plans for a in p.actions if a.id == body.action_id and a.executed), None
+        )
+        if action is None:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, f"No executed GitOps action '{body.action_id}' on this incident.")
+        adapter = container.remediation
+        if not hasattr(adapter, "merge_pr"):
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "The active remediation adapter does not open real PRs.")
+        result = adapter.merge_pr(action, merged_for=actor, reason=body.reason)
+        _merge_failures.pop(incident_id, None)
+        pipeline.record_operator_event(
+            incident_id,
+            AuditEventType.GITOPS_PR_MERGED if result.get("merged") else AuditEventType.GITOPS_MERGE_REFUSED,
+            actor,
+            (
+                f"GitOps PR #{result.get('pr_number')} merged by {actor} ({role})"
+                if result.get("merged")
+                else f"GitHub refused the merge: {result.get('message')}"
+            ),
+            details={"role": role, "reason": body.reason, **{k: v for k, v in result.items() if k != "message"}},
+        )
+        _emit_sse(request, "gitops_merge", {"incident_id": incident_id, "merged": bool(result.get("merged"))})
+        if not result.get("merged"):
+            raise DomainError(
+                ErrorCode.APPROVAL_REQUIRED,
+                f"GitHub refused the merge: {result.get('message')}",
+                detail="Usually required checks are still running or failed; wait for them and try again.",
+            )
+        return {"incident_id": incident_id, "actor": actor, **result}
+
     @api.post("/incidents/{incident_id}/verification")
     def post_verification(
         request: Request, incident_id: str, body: VerificationRequest
@@ -1958,6 +2377,23 @@ def create_app(
                 ErrorCode.VALIDATION_ERROR,
                 "Provide both cause_removed and symptom_resolved, or set auto=true.",
             )
+        # A human cannot declare recovery while telemetry exists to measure it: the platform must
+        # observe the indicator recover. Manual verification remains only where no post-change
+        # telemetry exists (recorded Part I scenarios), and is labelled as operator-asserted.
+        metrics_port = _get_metrics_port(container)
+        has_counters = False
+        try:
+            has_counters = bool(metrics_port is not None and metrics_port.get_counter_series())
+        except Exception:
+            has_counters = False
+        if body.symptom_resolved and has_counters:
+            raise DomainError(
+                ErrorCode.CLOSURE_WITHOUT_VERIFICATION,
+                "Recovery must be measured, not declared: telemetry is available for this incident.",
+                detail="Use 'Measure from telemetry' (POST /incidents/{id}/verification with auto=true).",
+            )
+        if body.symptom_resolved and not has_counters:
+            body.notes = (body.notes + " " if body.notes else "") + "[operator-asserted: no post-change telemetry in this recorded scenario]"
         result = pipeline.record_verification(
             incident_id=incident_id,
             actor=actor,
@@ -1973,6 +2409,18 @@ def create_app(
             {"incident_id": incident_id, "verified": result.verified},
         )
         return serialize_domain(result)
+
+    @api.post("/incidents/{incident_id}/dismiss")
+    def post_dismiss(request: Request, incident_id: str, body: DismissRequest) -> Dict[str, Any]:
+        """Human-only: end an incident without remediation. Nothing is deleted from history."""
+        actor, role, is_human = resolve_actor(request, body_actor=body.actor)
+        require_permission(role, "close", human_only=True)
+        container = _get_container(request)
+        inc = _get_pipeline(container).dismiss_incident(
+            incident_id=incident_id, actor=actor, reason=body.reason, is_human=is_human
+        )
+        _emit_sse(request, "incident_dismissed", {"incident_id": inc.id, "actor": actor})
+        return _serialize_incident(inc, container)
 
     @api.post("/incidents/{incident_id}/closure")
     def post_closure(
@@ -2047,6 +2495,36 @@ def create_app(
     # -----------------------------------------------------------------------
     # 2. Platform & UI Endpoints
     # -----------------------------------------------------------------------
+
+    @api.post("/incidents/detect-live")
+    def detect_live_incident(
+        request: Request,
+        service: Optional[str] = Query(default=None),
+    ) -> Dict[str, Any]:
+        """Run the full pipeline on the real mesh (telemetry: mesh), not on fixtures."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "run_scenario")
+        container = _get_container(request)
+        cfg_mgr = _get_config_manager(container)
+        active = str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
+        if active != "mesh" and hasattr(container, "swap_adapters"):
+            container.swap_adapters({"telemetry": "mesh"})
+        target = service or _default_service(container)
+        pipeline = _get_pipeline(container)
+        inc = pipeline.detect_and_process(
+            service=target,
+            slo_config=cfg_mgr.get_slo(target),
+            scenario="live-mesh",
+            actor="auto-agent",
+        )
+        _emit_sse(request, "scenario_completed", {"scenario_id": "live-mesh", "incident_id": inc.id})
+        return {
+            "scenario_id": "live-mesh",
+            "dataset": "live",
+            "provenance": "measured",
+            "telemetry_adapter": "mesh",
+            "incident": _serialize_incident(inc, container),
+        }
 
     @api.get("/scenarios")
     def list_scenarios(request: Request) -> Dict[str, Any]:
@@ -2137,13 +2615,27 @@ def create_app(
                 container.set_fault_id(effective_fault)
             cfg_mgr = _get_config_manager(container)
             slo_cfg = cfg_mgr.get_slo(effective_service) if cfg_mgr else None
-            pipeline = _get_pipeline(container)
-            inc = pipeline.detect_and_process(
-                service=effective_service,
-                slo_config=slo_cfg,
-                scenario=scenario_id,
-                actor="auto-agent",
+            # A recorded scenario is always analysed from its fixture, even while the
+            # operator has switched telemetry to a live source; restore it afterwards.
+            active_tel = (
+                str((cfg_mgr.get_adapters_config().get("adapters") or {}).get("telemetry", "fixture")).lower()
+                if cfg_mgr is not None
+                else "fixture"
             )
+            swapped = active_tel != "fixture" and hasattr(container, "swap_adapters")
+            if swapped:
+                container.swap_adapters({"telemetry": "fixture"})
+            try:
+                pipeline = _get_pipeline(container)
+                inc = pipeline.detect_and_process(
+                    service=effective_service,
+                    slo_config=slo_cfg,
+                    scenario=scenario_id,
+                    actor="auto-agent",
+                )
+            finally:
+                if swapped:
+                    container.swap_adapters({"telemetry": active_tel})
 
         _emit_sse(
             request,
@@ -2189,7 +2681,7 @@ def create_app(
                 "supported_local_models": supported_models,
             },
             "available": {
-                "telemetry": ["fixture", "stack"],
+                "telemetry": ["fixture", "stack", "mesh"],
                 "reasoning": ["rules", "llm", "fault"],
                 "remediation": ["simulated", "git_pr", "gitops"],
                 "store": ["sqlite", "postgres", "memory"],
@@ -2207,6 +2699,11 @@ def create_app(
 
         container = _get_container(request)
         raw_updates = body.model_dump(exclude_none=True)
+        _cfg_mgr_before = _get_config_manager(_get_container(request))
+        try:
+            adapters_before = json.loads(json.dumps(_cfg_mgr_before.get_adapters_config(), default=str))
+        except Exception:  # noqa: BLE001
+            adapters_before = None
         if not raw_updates:
             raise DomainError(
                 ErrorCode.VALIDATION_ERROR,
@@ -2235,6 +2732,22 @@ def create_app(
                 raise DomainError(ErrorCode.SERVICE_UNAVAILABLE, "Config manager unavailable.")
             updated_cfg = cfg_mgr.update_adapters(updates, persist=False)
 
+        store = _get_store(container)
+        if store is not None and hasattr(store, "set_runtime_state"):
+            persisted_adp: Dict[str, Any] = dict(updated_cfg.get("adapters") or {})
+            if (updated_cfg.get("paths") or {}).get("reading_mode"):
+                persisted_adp["reading_mode"] = updated_cfg["paths"]["reading_mode"]
+            if updated_cfg.get("llm"):
+                persisted_adp["llm"] = {
+                    k: updated_cfg["llm"][k]
+                    for k in ("model", "provider", "endpoint")
+                    if k in updated_cfg["llm"]
+                }
+            ts = store.set_runtime_state("adapter_overrides", persisted_adp)
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["adapter_overrides"] = ts
+
         llm_cfg = updated_cfg.get("llm") or {}
         supported_models = list(llm_cfg.get("supported_local_models") or [])
         active_model = llm_cfg.get("model")
@@ -2250,7 +2763,7 @@ def create_app(
                 "llm_model": active_model,
             },
         )
-        return {
+        _swap_result = {
             "adapters": updated_cfg.get("adapters", {}),
             "paths": updated_cfg.get("paths", {}),
             "llm_model": active_model,
@@ -2258,6 +2771,18 @@ def create_app(
             "supported_local_models": supported_models,
             "swapped_by": actor,
         }
+        try:
+            adapters_after = json.loads(json.dumps(_cfg_mgr_before.get_adapters_config(), default=str))
+        except Exception:  # noqa: BLE001
+            adapters_after = None
+        ledger_record(
+            request, category="config", action="adapters_updated", actor=actor, role=role, outcome="success",
+            summary=f"Adapters changed: {', '.join(sorted(raw_updates))}",
+            details={"changes": raw_updates, "before": (adapters_before or {}).get("adapters"),
+                     "after": (adapters_after or {}).get("adapters"),
+                     "llm_before": (adapters_before or {}).get("llm"), "llm_after": (adapters_after or {}).get("llm")},
+        )
+        return _swap_result
 
     @api.get("/agent/status")
     def get_agent_status(request: Request) -> Dict[str, Any]:
@@ -2277,7 +2802,7 @@ def create_app(
             supported_models.insert(0, active_model)
 
         incidents = store.list_incidents()
-        active = [i for i in incidents if i.status != IncidentStatus.RESOLVED]
+        active = [i for i in incidents if i.status not in (IncidentStatus.RESOLVED, IncidentStatus.DISMISSED)]
         return {
             "reasoning_adapter": agent_cfg.reasoning_adapter,
             "llm_model": active_model,
@@ -2491,6 +3016,11 @@ def create_app(
             raise DomainError(ErrorCode.SERVICE_UNAVAILABLE, "Config manager unavailable.")
 
         updated = cfg_mgr.update_autonomy(kill_switch=body.active)
+        if hasattr(store, "set_runtime_state"):
+            ts = store.set_runtime_state("kill_switch", {"active": bool(body.active)})
+            seen = getattr(container, "_shared_state_ts", None)
+            if isinstance(seen, dict):
+                seen["kill_switch"] = ts
         store.append_audit_event(
             AuditEvent(
                 id=f"EVT-{uuid.uuid4().hex[:10]}",
@@ -2791,6 +3321,318 @@ def create_app(
                 status_code=502,
                 detail={"error": "TARGET_MESH_UNREACHABLE", "message": str(exc)},
             ) from exc
+
+    # -----------------------------------------------------------------------
+    # 3c. Operator views: audit log, changes, logs, per-service charts
+    # -----------------------------------------------------------------------
+
+    @api.post("/assistant/chat")
+    def assistant_chat(request: Request, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Read-only Q&A over the platform's data, with cited sources. It cannot take actions."""
+        from app.adapters.assistant import build_assistant
+
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        question = str((body or {}).get("question", "")).strip()
+        if not question or len(question) > 1000:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "Ask a question of 1 to 1000 characters.")
+        container = _get_container(request)
+        incident_id = str((body or {}).get("incident_id") or "").strip().upper() or None
+        if incident_id and _get_store(container).get_incident(incident_id) is None:
+            raise DomainError(ErrorCode.NOT_FOUND, f"Incident '{incident_id}' not found.")
+        thread_id = _chat_thread_id(actor, incident_id)
+        store = _get_store(container)
+        history = store.list_chat_messages(thread_id, limit=12) if hasattr(store, "list_chat_messages") else []
+        assistant = build_assistant(container)
+        result = (
+            assistant.ask(question, incident_id=incident_id, history=history)
+            if assistant is not None
+            else {"answer": "Assistant unavailable.", "sources": []}
+        )
+        if hasattr(store, "append_chat_message"):
+            store.append_chat_message(thread_id, "user", question, actor=actor, incident_id=incident_id or "")
+            store.append_chat_message(
+                thread_id,
+                "assistant",
+                str(result.get("answer", "")),
+                actor=f"assistant:{result.get('model') or result.get('mode')}",
+                incident_id=incident_id or "",
+                meta={k: result.get(k) for k in ("sources", "mode", "model", "duration_ms", "rejected_citations", "grounded")},
+            )
+        if hasattr(container, "record_activity"):
+            container.record_activity(
+                {
+                    "at": datetime.now(timezone.utc).isoformat(),
+                    "kind": "assistant_answer",
+                    "actor": f"assistant:{result.get('model') or result.get('mode')}",
+                    "text": f"Q: {question[:120]} -> {len(result.get('sources', []))} sources, mode {result.get('mode')}",
+                }
+            )
+        return {"question": question, "thread_id": thread_id, "incident_id": incident_id, **result}
+
+    def _chat_thread_id(actor: str, incident_id: Optional[str]) -> str:
+        # An incident's research thread is shared by everyone working it; the general chat is per operator.
+        return f"incident:{incident_id}" if incident_id else f"user:{actor}"
+
+    @api.get("/assistant/history")
+    def assistant_history(request: Request, incident_id: Optional[str] = None) -> Dict[str, Any]:
+        """Saved assistant conversation: the operator's own thread, or an incident's shared research thread."""
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        store = _get_store(_get_container(request))
+        thread_id = _chat_thread_id(actor, (incident_id or "").strip().upper() or None)
+        messages = store.list_chat_messages(thread_id) if hasattr(store, "list_chat_messages") else []
+        return {"thread_id": thread_id, "messages": messages}
+
+    @api.delete("/assistant/history")
+    def assistant_history_clear(request: Request, incident_id: Optional[str] = None) -> Dict[str, Any]:
+        actor, role, _ = resolve_actor(request)
+        require_permission(role, "read")
+        store = _get_store(_get_container(request))
+        thread_id = _chat_thread_id(actor, (incident_id or "").strip().upper() or None)
+        removed = store.clear_chat_thread(thread_id) if hasattr(store, "clear_chat_thread") else 0
+        return {"thread_id": thread_id, "removed": removed}
+
+    def _service_catalog(container: Any) -> Dict[str, Dict[str, Any]]:
+        """Service ownership from the service catalogue (fixtures), whatever the telemetry mode."""
+        catalog: Dict[str, Dict[str, Any]] = {}
+        fixture = getattr(container, "fixture_telemetry", None)
+        for svc in (fixture.get_services() if fixture is not None else []):
+            catalog[svc.id] = {"id": svc.id, "owner": svc.owner, "edge_path": svc.edge_path}
+        return catalog
+
+    @api.get("/ownership")
+    def get_ownership(request: Request) -> Dict[str, Any]:
+        """Which team owns which service."""
+        catalog = _service_catalog(_get_container(request))
+        teams: Dict[str, List[str]] = {}
+        for svc in catalog.values():
+            teams.setdefault(svc["owner"] or "unowned", []).append(svc["id"])
+        return {"services": list(catalog.values()), "teams": teams}
+
+    @api.get("/error-budget")
+    def get_error_budget(request: Request) -> Dict[str, Any]:
+        """Per service with an SLO: remaining 30-day error budget and the incidents consuming it."""
+        container = _get_container(request)
+        cfg_mgr = _get_config_manager(container)
+        store = _get_store(container)
+        catalog = _service_catalog(container)
+        slos = cfg_mgr.get_all_slos() if hasattr(cfg_mgr, "get_all_slos") else {}
+        incidents = store.list_incidents()
+        out = []
+        for name, slo in slos.items():
+            state = store.get_error_budget_state(name) or {}
+            consumed = float(state.get("consumed_fraction", 0.0) or 0.0)
+            consumers = []
+            # The SLO evaluation records the service's running total; an incident's own share is the
+            # increase over the previous incident on the same service.
+            previous = 0.0
+            own = sorted(
+                (i for i in incidents if i.service == name and i.slo_evaluation is not None),
+                key=lambda i: i.created_at,
+            )
+            for inc in own:
+                running = float(inc.slo_evaluation.error_budget_consumed_fraction)
+                share = max(0.0, running - previous)
+                previous = max(previous, running)
+                consumers.append(
+                    {
+                        "id": inc.id,
+                        "title": inc.title,
+                        "severity": inc.severity.value,
+                        "status": inc.status.value,
+                        "scenario": inc.scenario,
+                        "created_at": inc.created_at,
+                        "burn_rate": round(inc.slo_evaluation.burn_rate, 2),
+                        "budget_consumed_fraction": round(share, 6),
+                        "share_of_budget_used": round(share / consumed, 4) if consumed > 0 else 0.0,
+                    }
+                )
+            consumers.sort(key=lambda c: c["budget_consumed_fraction"], reverse=True)
+            out.append(
+                {
+                    "service": name,
+                    "owner": catalog.get(name, {}).get("owner", ""),
+                    "objective": slo.objective,
+                    "window_days": slo.window_days,
+                    "budgeting_method": getattr(slo, "budgeting_method", "occurrences"),
+                    "consumed_fraction": round(consumed, 6),
+                    "remaining_fraction": round(max(0.0, 1.0 - consumed), 6),
+                    "updated_at": state.get("updated_at"),
+                    "open_incidents": sum(1 for c in consumers if c["status"] not in ("RESOLVED", "DISMISSED")),
+                    "consumers": consumers[:20],
+                }
+            )
+        return {"services": out, "provenance": "measured"}
+
+    @api.get("/agent/activity")
+    def get_agent_activity(
+        request: Request,
+        after: int = Query(default=0, ge=0),
+        limit: int = Query(default=200, ge=1, le=400),
+    ) -> Dict[str, Any]:
+        """Live agent activity: stages, recorded steps, model calls, watcher checks (newest last)."""
+        container = _get_container(request)
+        items = container.activity_since(after, limit) if hasattr(container, "activity_since") else []
+        return {"items": items, "last_seq": items[-1]["seq"] if items else after}
+
+    def _require_signed_in(request: Request) -> Tuple[str, str]:
+        actor, role, _ = resolve_actor(request)
+        if role == ANONYMOUS_ROLE:
+            raise HTTPException(status_code=401, detail="Sign in to read the audit log.")
+        return actor, role
+
+    @api.get("/audit-log")
+    def get_audit_log(
+        request: Request,
+        limit: int = Query(default=200, ge=1, le=1000),
+        before_seq: Optional[int] = Query(default=None, ge=1),
+        category: Optional[str] = Query(default=None),
+        actor: Optional[str] = Query(default=None),
+        outcome: Optional[str] = Query(default=None),
+        event_type: Optional[str] = Query(default=None),
+        incident_id: Optional[str] = Query(default=None),
+        q: Optional[str] = Query(default=None, max_length=200),
+    ) -> Dict[str, Any]:
+        """The tamper-evident audit ledger, newest first: requests, decisions, model calls, settings."""
+        _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        if not hasattr(store, "list_ledger"):
+            return {"events": [], "count": 0, "next_before_seq": None}
+        entries = store.list_ledger(
+            limit=limit, before_seq=before_seq, category=category, actor=actor, outcome=outcome,
+            incident_id=incident_id, action=event_type, q=q,
+        )
+        for e in entries:  # fields the earlier UI expects
+            e["event_type"] = e["action"]
+            e["timestamp"] = e["recorded_at"]
+            e["entity_id"] = e["incident_id"] or e["category"]
+        return {
+            "events": entries,
+            "count": len(entries),
+            "next_before_seq": entries[-1]["seq"] if len(entries) == limit else None,
+        }
+
+    @api.get("/audit-log/verify")
+    def verify_audit_log(request: Request) -> Dict[str, Any]:
+        """Recompute the SHA-256 hash chain over every ledger entry and report the first break, if any."""
+        _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        result = store.verify_ledger() if hasattr(store, "verify_ledger") else {"ok": False, "reason": "no ledger"}
+        result["verified_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
+    @api.get("/audit-log/stats")
+    def audit_log_stats(request: Request) -> Dict[str, Any]:
+        _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        return store.ledger_stats() if hasattr(store, "ledger_stats") else {"total": 0}
+
+    @api.get("/audit-log/export")
+    def export_audit_log(request: Request) -> StreamingResponse:
+        """The whole ledger as NDJSON, oldest first, with hashes, so it can be verified offline."""
+        actor, _ = _require_signed_in(request)
+        store = _get_store(_get_container(request))
+        from app.adapters.storage import _ledger_row_to_dict
+
+        def _lines() -> Any:
+            for row in store.iter_ledger():
+                yield json.dumps(_ledger_row_to_dict(row), default=str) + "\n"
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return StreamingResponse(
+            _lines(),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="chabagan-audit-{stamp}.ndjson"',
+                     "X-Exported-By": actor},
+        )
+
+    @api.get("/changes")
+    def get_changes(request: Request) -> Dict[str, Any]:
+        """Mesh config change history, GitOps controller syncs, and config-repo pull requests."""
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None)
+        state = mesh._gitops_get("/gitops/state") if mesh is not None else {}
+        changes = mesh._gitops_get("/gitops/changes") if mesh is not None else {}
+        prs: List[Dict[str, Any]] = []
+        prs_error: Optional[str] = None
+        gitops = getattr(container, "_remediation_adapters", {}).get("gitops")
+        if gitops is not None and hasattr(gitops, "list_pull_requests"):
+            try:
+                prs = gitops.list_pull_requests()
+            except Exception as exc:  # token missing or GitHub unreachable
+                prs_error = str(exc)
+        return {
+            "controller": {k: state.get(k) for k in ("controller", "repo", "branch", "path", "self_heal", "interval_seconds", "synced_revision", "synced_commit", "desired", "last_sync_at", "last_error")} if state else None,
+            "sync_history": (state or {}).get("history", []),
+            "changes": (changes or {}).get("changes", []),
+            "pull_requests": prs,
+            "pull_requests_error": prs_error,
+        }
+
+    @api.get("/logs")
+    def get_logs(
+        request: Request,
+        service: Optional[str] = Query(default=None),
+        level: Optional[str] = Query(default=None),
+        q: Optional[str] = Query(default=None, max_length=200),
+        trace_id: Optional[str] = Query(default=None, max_length=64),
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> Dict[str, Any]:
+        """Search service logs in Loki (live stack)."""
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None) or getattr(container, "live_telemetry", None)
+        if mesh is None:
+            return {"logs": [], "count": 0}
+        lines = mesh.query_logs(service=service or None, trace_id=trace_id or None, level=level or None)
+        if q:
+            needle = q.lower()
+            lines = [ln for ln in lines if needle in ln.message.lower()]
+        lines = sorted(lines, key=lambda ln: ln.timestamp, reverse=True)[:limit]
+        return {"logs": [serialize_domain(ln) for ln in lines], "count": len(lines)}
+
+    @api.get("/services/{service}/series")
+    def get_service_series(
+        request: Request,
+        service: str,
+        minutes: int = Query(default=60, ge=5, le=360),
+    ) -> Dict[str, Any]:
+        """Live request rate, error rate and latency for one service (Prometheus)."""
+        import re as _re
+
+        if not _re.fullmatch(r"[a-z0-9][a-z0-9\-]{0,62}", service):
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "Invalid service name.")
+        container = _get_container(request)
+        mesh = getattr(container, "mesh_telemetry", None)
+        if mesh is None:
+            return {"service": service, "points": []}
+        end = int(time.time()) // 60 * 60
+        start = end - minutes * 60
+        sel = f'istio_requests_total{{reporter="destination",destination_service="{service}"'
+        queries = {
+            "rps": f"sum(rate({sel}}}[1m]))",
+            "error_rate": f'sum(rate({sel},response_code=~"5.."}}[1m])) / sum(rate({sel}}}[1m]))',
+            "latency_ms": f'max(kolapata_service_latency_ms{{service="{service}"}})',
+        }
+        series: Dict[str, Dict[int, float]] = {}
+        for key, query in queries.items():
+            try:
+                payload = mesh._http_get_json(
+                    f"{mesh.prometheus_url}/api/v1/query_range",
+                    params={"query": query, "start": start, "end": end, "step": "60s"},
+                )
+                result = (payload.get("data") or {}).get("result") or []
+                series[key] = {int(float(t)): float(v) for t, v in (result[0]["values"] if result else [])}
+            except Exception:
+                series[key] = {}
+        points = []
+        def _val(k: str, ts: int) -> Optional[float]:
+            v = series[k].get(ts)
+            return None if v is None or math.isnan(v) else round(v, 4)
+
+        for t in range(start, end + 1, 60):
+            points.append({"t": t, "rps": _val("rps", t), "error_rate": _val("error_rate", t), "latency_ms": _val("latency_ms", t)})
+        return {"service": service, "minutes": minutes, "points": points}
 
     # -----------------------------------------------------------------------
     # 4. Static Svelte UI Serving (`app/ui/dist/` when built)

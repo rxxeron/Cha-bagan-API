@@ -3,6 +3,7 @@
   import type { AdapterConfig, IncidentDetail } from '../lib/types';
   import { formatBST, formatNum } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
+  import StepInsight from './StepInsight.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -206,6 +207,31 @@
                   <div class="mb-1 text-[11px] font-medium text-stone-400">Result</div>
                   <pre class="max-h-32 overflow-auto font-mono text-xs text-stone-200">{formatJson(step.result)}</pre>
                 </div>
+              {/if}
+            </div>
+          {/if}
+          <StepInsight {incident} {step} />
+          {#if step.reasoning_summary || step.model_thinking || step.model_output}
+            <div class="mt-2 space-y-2 rounded-xl border border-amber-400/25 bg-amber-400/[0.05] p-2.5">
+              {#if step.reasoning_summary}
+                <div>
+                  <div class="mb-1 text-[11px] font-medium text-amber-200">Model reasoning ({step.model ?? 'LLM'})</div>
+                  <p class="text-xs leading-relaxed text-stone-200">{step.reasoning_summary}</p>
+                </div>
+              {/if}
+              {#if step.model_thinking && step.model_thinking !== step.reasoning_summary}
+                <details>
+                  <summary class="cursor-pointer text-[11px] font-medium text-amber-200">Model's thinking (its own reasoning before answering)</summary>
+                  <p class="mt-1 max-h-64 overflow-auto text-[11px] leading-relaxed whitespace-pre-wrap text-stone-300">{step.model_thinking}</p>
+                </details>
+              {/if}
+              {#if step.model_output}
+                <details>
+                  <summary class="cursor-pointer text-[11px] font-medium text-amber-200">
+                    Raw model response (untrusted; checked by the guardrails before use)
+                  </summary>
+                  <pre class="mt-1 max-h-64 overflow-auto font-mono text-[11px] text-stone-300">{step.model_output}</pre>
+                </details>
               {/if}
             </div>
           {/if}

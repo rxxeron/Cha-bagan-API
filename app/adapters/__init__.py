@@ -5,8 +5,10 @@ from __future__ import annotations
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Dict, Optional
+from collections import deque
+from typing import Any, Deque, Dict, List, Optional
 
+from app.adapters import audit_sink
 from app.adapters.config_loader import (
     ConfigManager,
     DEFAULT_CONFIG_DIR,
@@ -22,6 +24,7 @@ from app.adapters.fixture_telemetry import (
     FixtureTelemetryAdapter,
     list_scenarios,
 )
+from app.adapters.live_mesh import LiveMeshTelemetryAdapter
 from app.adapters.live_telemetry import LiveStackTelemetryAdapter
 from app.adapters.notifications import (
     BST_TZ,
@@ -114,6 +117,17 @@ class RuntimeContainer:
             resilience_config=resilience_cfg,
             fallback_adapter=self.fixture_telemetry,
         )
+        self.mesh_telemetry = LiveMeshTelemetryAdapter(
+            prometheus_url=stack["prometheus_url"],
+            loki_url=stack["loki_url"],
+            tempo_url=stack["tempo_url"],
+            otel_collector_url=stack.get("otel_collector_url", "http://localhost:8889/metrics"),
+            timeout_seconds=float(stack.get("timeout_seconds", 5.0)),
+            max_log_lines=int(stack.get("max_log_lines", 200)),
+            max_traces=int(stack.get("max_traces", 50)),
+            resilience_config=resilience_cfg,
+            gitops_state_url=str((cfg.get("gitops") or {}).get("controller_state_url") or ""),
+        )
 
         llm_cfg = cfg["llm"]
         self._reasoning_adapters: Dict[str, Any] = {
@@ -126,7 +140,9 @@ class RuntimeContainer:
                 timeout_seconds=float(llm_cfg.get("timeout_seconds", 45.0)),
                 temperature=float(llm_cfg.get("temperature", 0.0)),
                 num_ctx=int(llm_cfg.get("num_ctx", 4096)),
-                response_format=str(llm_cfg.get("format", "json")),
+                response_format=str(llm_cfg.get("format", "")),
+                think=bool(llm_cfg.get("think", False)),
+                use_system_prompt=bool(llm_cfg.get("use_system_prompt", True)),
                 resilience_config=resilience_cfg,
             ),
             "fault": FaultReplayReasoningAdapter(),
@@ -146,13 +162,40 @@ class RuntimeContainer:
             ),
         }
 
+        if hasattr(self.store, "append_ledger"):
+            audit_sink.install(self.store.append_ledger)
         self.event_bus = DomainEventBus()
         self.event_bus.subscribe("*", self._forward_audit_event_to_sse)
+        self.activity_feed: Deque[Dict[str, Any]] = deque(maxlen=400)
+        self._activity_seq = 0
+        self.event_bus.on_activity(self.record_activity)
 
         self.telemetry: Any = self.fixture_telemetry
         self.reasoning: Any = self._reasoning_adapters["rules"]
         self.remediation: Any = self._remediation_adapters["simulated"]
         self.pipeline: IncidentPipeline = self._build_pipeline()
+
+    def record_activity(self, item: Dict[str, Any]) -> None:
+        """Keep recent agent activity for the live view and forward it to SSE subscribers."""
+        with self._lock:
+            self._activity_seq += 1
+            entry = {"seq": self._activity_seq, **item}
+            self.activity_feed.append(entry)
+        audit_sink.record(
+            category="agent", action=str(item.get("kind") or "activity"), actor=str(item.get("actor") or "agent"),
+            role="agent", outcome="error" if "fail" in str(item.get("kind", "")) else "success",
+            incident_id=str(item.get("incident_id") or ""), duration_ms=int(item.get("duration_ms") or 0),
+            summary=str(item.get("text") or item.get("kind") or "")[:1000], details=dict(item),
+        )
+        try:
+            self.notifications.publish_event("agent_activity", entry)
+        except Exception:
+            pass
+
+    def activity_since(self, after_seq: int = 0, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._lock:
+            items = [i for i in self.activity_feed if i["seq"] > after_seq]
+        return items[-limit:]
 
     def _forward_audit_event_to_sse(self, event: AuditEvent) -> None:
         self.notifications.publish_event("audit_event", asdict(event))
@@ -164,9 +207,12 @@ class RuntimeContainer:
         reas_key = adapters.get("reasoning", "rules").lower()
         rem_key = adapters.get("remediation", "simulated").lower()
 
-        self.telemetry = (
-            self.live_telemetry if tel_key in ("stack", "live") else self.fixture_telemetry
-        )
+        if tel_key == "mesh":
+            self.telemetry = self.mesh_telemetry
+        elif tel_key in ("stack", "live"):
+            self.telemetry = self.live_telemetry
+        else:
+            self.telemetry = self.fixture_telemetry
         self.reasoning = self._reasoning_adapters.get(reas_key, self._reasoning_adapters["rules"])
         self.remediation = self._remediation_adapters.get(
             rem_key, self._remediation_adapters["simulated"]
@@ -208,7 +254,9 @@ class RuntimeContainer:
                     timeout_seconds=float(llm_cfg.get("timeout_seconds", 45.0)),
                     temperature=float(llm_cfg.get("temperature", 0.0)),
                     num_ctx=int(llm_cfg.get("num_ctx", 4096)),
-                    response_format=str(llm_cfg.get("format", "json")),
+                    response_format=str(llm_cfg.get("format", "")),
+                    think=bool(llm_cfg.get("think", False)),
+                    use_system_prompt=bool(llm_cfg.get("use_system_prompt", True)),
                     resilience_config=updated_cfg.get("resilience") or {},
                 )
             self.pipeline = self._build_pipeline()

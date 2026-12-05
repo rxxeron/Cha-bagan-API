@@ -208,6 +208,22 @@ class VerificationRequest(BaseModel):
     notes: str = ""
 
 
+class DismissRequest(BaseModel):
+    """POST /incidents/{id}/dismiss (human-only, reason required)."""
+
+    reason: str = Field(..., min_length=3, max_length=500)
+    actor: Optional[str] = None
+
+
+class GitOpsMergeRequest(BaseModel):
+    """POST /incidents/{id}/gitops/merge (human-only, secret-code gated)."""
+
+    action_id: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=1, max_length=256)
+    reason: str = ""
+    actor: Optional[str] = None
+
+
 class ClosureRequest(BaseModel):
     """POST /incidents/{id}/closure."""
 
@@ -234,7 +250,7 @@ class ScenarioRunRequest(BaseModel):
 class AdapterConfigUpdateRequest(BaseModel):
     """PUT /config/adapters — live config-only adapter & LLM model swap."""
 
-    telemetry: Optional[Literal["fixture", "stack", "live"]] = None
+    telemetry: Optional[Literal["fixture", "stack", "live", "mesh"]] = None
     reasoning: Optional[Literal["rules", "llm", "fault"]] = None
     remediation: Optional[Literal["simulated", "git_pr", "gitops"]] = None
     store: Optional[Literal["sqlite", "postgres", "memory"]] = None

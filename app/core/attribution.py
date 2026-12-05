@@ -54,6 +54,35 @@ class SignalClassification:
     confidence: float = 0.0
 
 
+
+def _is_app_deploy(ch: ChangeRecord) -> bool:
+    """A change that ships a new application version rather than mesh configuration."""
+    if ch.source not in ("git", "gitops"):
+        return False
+    raw_image = str(ch.raw.get("image", "")) if isinstance(ch.raw, dict) else ""
+    return bool(
+        raw_image
+        or "image" in ch.field.lower()
+        or "deploy" in ch.message.lower()
+        or "app" in ch.repository.lower()
+    )
+
+
+def _describe_change(ch: ChangeRecord) -> str:
+    """Human-readable label for a change event; never leaves an empty description."""
+    ident = ch.commit_sha or ch.id
+    raw = ch.raw if isinstance(ch.raw, dict) else {}
+    detail = ch.message.strip()
+    if not detail and raw.get("image"):
+        detail = f"image {raw['image']}"
+    if not detail and (raw.get("app") or ch.event):
+        detail = " ".join(x for x in (str(raw.get("controller", ch.controller) or ""), "app", str(raw.get("app", "") or ""), ch.event or str(raw.get("event", ""))) if x).strip()
+    if not detail and ch.field:
+        detail = f"{ch.object_name or ch.path} {ch.field}".strip()
+    if not detail and ch.flag_key:
+        detail = f"flag {ch.flag_key}"
+    return f"{ident} ({detail[:60]})" if detail else ident
+
 def _parse_log_json(line: LogLine) -> Dict[str, Any]:
     try:
         parsed = json.loads(line.message)
@@ -156,6 +185,13 @@ class ResponseFlagClassifier:
                     delta = (vals[-1] - vals[0]) if cs.series_type == "counter" else max(vals)
                     if delta > 0:
                         envoy_metric_nonzero[cs.name] = max(envoy_metric_nonzero.get(cs.name, 0.0), float(delta))
+                        # Envoy cluster stats name their upstream in the cluster label
+                        # ("outbound|port||<svc>.<ns>..."); weigh it like the Part I metric path does.
+                        cluster = cs.labels.get("cluster", "")
+                        if cluster and "overflow" in cs.name:
+                            m = re.search(r"\|\|([a-z0-9\-]+)", cluster)
+                            if m:
+                                upstream_targets[m.group(1)] += 10
             if cs.name == "istio_requests_total":
                 code = str(cs.labels.get("response_code", "200"))
                 if code.startswith("5") or code == "429":
@@ -651,9 +687,21 @@ class AttributionEngine:
             top = candidates[0]
             # Explicitly rule out lower-ranked or older revisions on the same object
             for c in candidates[1:]:
+                if (c.object_kind, c.object_name, c.change_event_id) == (
+                    top.object_kind,
+                    top.object_name,
+                    top.change_event_id,
+                ):
+                    if c.field and c.field != top.field:
+                        ruled_out.append(
+                            f"Co-occurring field {c.field} ({c.previous_value}->{c.current_value}) in the same change "
+                            f"{c.change_event_id}: secondary to primary binding field {top.field}"
+                        )
+                    continue
                 ruled_out.append(
                     f"Lower-ranked candidate {c.object_kind}/{c.object_name} ({c.change_event_id}): "
-                    f"weaker mechanism match ({c.confidence:.0%}) vs {top.object_kind}/{top.object_name}"
+                    f"ranked below {top.object_kind}/{top.object_name} ({top.change_event_id}) on mechanism "
+                    f"evidence; the ranking score is a heuristic order, not a probability"
                 )
 
             return Attribution(
@@ -710,7 +758,6 @@ class AttributionEngine:
     ) -> Tuple[float, str]:
         """Score a change record purely by causal mechanism alignment (not recency)."""
         field_lower = ch.field.lower()
-        msg_lower = ch.message.lower()
         obj_lower = (ch.object_name or ch.resource or ch.path or "").lower()
         target_lower = (cls.target_service or "").lower()
 
@@ -760,14 +807,19 @@ class AttributionEngine:
                         f"Ruled out older/raising revision {ch.commit_sha or ch.id} on {ch.object_name}: "
                         f"{ch.field} changed {ch.previous_value} -> {ch.current_value} (did not tighten pool)",
                     )
-            # Competing app deploy (Scenario I) — keep as lower-ranked candidate so both are ranked!
-            if ch.source in ("git", "gitops") and ("deploy" in msg_lower or "image" in field_lower or "app" in ch.repository.lower()):
-                return (0.35, "Concurrent application deploy; ruled below pool change because 503 UO occurred at reporter=source only")
+            # A concurrent application deploy stays a ranked (lower) candidate, so both are shown.
+            if _is_app_deploy(ch):
+                return (
+                    0.35,
+                    f"Application deploy {_describe_change(ch)}: ranked below the pool change because 503 UO is "
+                    f"reported only at reporter=source with Envoy overflow counters (a faulty app version would "
+                    f"return application 503s at both reporters)",
+                )
             if ch.source == "feature_flag":
                 return (0.0, f"Ruled out feature flag {ch.flag_key or ch.id}: flags do not trigger Envoy UO overflow")
             if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):
                 return (0.0, "")
-            return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id} ({ch.message[:60]})")
+            return (0.0, f"Ruled out unrelated {ch.source} change {_describe_change(ch)}: mechanism does not match {cls.mechanism}")
 
         # Mechanism 3: Latency degradation (Scenarios J & N)
         if cls.mechanism == "latency_degradation":
@@ -790,7 +842,7 @@ class AttributionEngine:
                     pass
             if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):
                 return (0.0, "")
-            return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id} ({ch.message[:60]})")
+            return (0.0, f"Ruled out unrelated {ch.source} change {_describe_change(ch)}: mechanism does not match {cls.mechanism}")
 
         # Mechanism 4: Outlier detection / UH (full or partial ejection)
         if cls.mechanism in ("mesh_no_healthy_upstream", "mesh_partial_outlier_ejection"):
@@ -798,7 +850,7 @@ class AttributionEngine:
                 return (0.90, f"Outlier detection field {ch.field} modified")
             if ch.source == "k8s_audit" and ch.verb in ("get", "list", "watch"):
                 return (0.0, "")
-            return (0.0, f"Ruled out unrelated {ch.source} change {ch.commit_sha or ch.id}")
+            return (0.0, f"Ruled out unrelated {ch.source} change {_describe_change(ch)}: mechanism does not match {cls.mechanism}")
 
         # Mechanism 5: Feature flag / configmap mutation
         if ch.source == "feature_flag":

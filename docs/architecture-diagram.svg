@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 900" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+  </defs>
+  <rect width="1400" height="900" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="700" y="44" text-anchor="middle" font-size="28" font-weight="700" fill="#0f172a">CHA-BAGAN OPS AI — System Architecture</text>
+  <text x="700" y="72" text-anchor="middle" font-size="15" fill="#475569">Agentic incident commander · hexagonal core · code-enforced guardrails · human in control</text>
+
+  <!-- Users -->
+  <rect x="40" y="100" width="170" height="70" rx="12" fill="#fff" stroke="#334155" stroke-width="1.5"/>
+  <text x="125" y="130" text-anchor="middle" font-size="16" font-weight="600" fill="#0f172a">👤 SRE / Operator</text>
+  <text x="125" y="152" text-anchor="middle" font-size="12" fill="#475569">approves · merges · closes</text>
+
+  <!-- UI -->
+  <rect x="250" y="95" width="900" height="80" rx="12" fill="#e0f2fe" stroke="#0284c7" stroke-width="2"/>
+  <text x="700" y="122" text-anchor="middle" font-size="17" font-weight="700" fill="#075985">Svelte + Vite UI — Incident Command Center</text>
+  <text x="700" y="148" text-anchor="middle" font-size="13" fill="#0c4a6e">Command Center · Incidents · Service Mesh Map · Changes · Logs · Trajectory · Remediation · GitOps Panel · Audit</text>
+  <text x="700" y="166" text-anchor="middle" font-size="12" fill="#0369a1">REST + Server-Sent Events (/events)</text>
+  <line x1="210" y1="135" x2="248" y2="135" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- LB + API -->
+  <line x1="700" y1="175" x2="700" y2="198" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="250" y="200" width="900" height="62" rx="12" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
+  <text x="700" y="225" text-anchor="middle" font-size="16" font-weight="700" fill="#5b21b6">nginx LB :8080  →  FastAPI :8001  |  FastAPI :8002   (stateless, HA)</text>
+  <text x="700" y="248" text-anchor="middle" font-size="12" fill="#6d28d9">Auth · /incidents · /plans · /approvals · /actions (Idempotency-Key) · /gitops/merge · /history · /agent/kill-switch</text>
+  <line x1="700" y1="262" x2="700" y2="288" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- CORE -->
+  <rect x="250" y="290" width="900" height="300" rx="16" fill="#fff7ed" stroke="#ea580c" stroke-width="2.5"/>
+  <text x="270" y="316" font-size="17" font-weight="700" fill="#9a3412">CORE DOMAIN  (pure Python — no infrastructure imports)</text>
+
+  <!-- pipeline stages -->
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <rect x="270" y="332" width="100" height="48" rx="8" fill="#fed7aa"/><text x="320" y="352" fill="#7c2d12">1 Collect</text><text x="320" y="370" font-size="10" font-weight="400" fill="#7c2d12">metrics·logs·traces</text>
+    <rect x="380" y="332" width="100" height="48" rx="8" fill="#fed7aa"/><text x="430" y="352" fill="#7c2d12">2 Observe</text><text x="430" y="370" font-size="10" font-weight="400" fill="#7c2d12">multi-window SLO</text>
+    <rect x="490" y="332" width="100" height="48" rx="8" fill="#fed7aa"/><text x="540" y="352" fill="#7c2d12">3 Correlate</text><text x="540" y="370" font-size="10" font-weight="400" fill="#7c2d12">trace-id join</text>
+    <rect x="600" y="332" width="100" height="48" rx="8" fill="#fdba74"/><text x="650" y="352" fill="#7c2d12">4 Attribute</text><text x="650" y="370" font-size="10" font-weight="400" fill="#7c2d12">which change?</text>
+    <rect x="710" y="332" width="100" height="48" rx="8" fill="#fdba74"/><text x="760" y="352" fill="#7c2d12">5 Decide</text><text x="760" y="370" font-size="10" font-weight="400" fill="#7c2d12">severity·ladder</text>
+    <rect x="820" y="332" width="100" height="48" rx="8" fill="#fca5a5"/><text x="870" y="352" fill="#7f1d1d">6 Remediate</text><text x="870" y="370" font-size="10" font-weight="400" fill="#7f1d1d">gated action</text>
+    <rect x="930" y="332" width="100" height="48" rx="8" fill="#bbf7d0"/><text x="980" y="352" fill="#14532d">7 Verify</text><text x="980" y="370" font-size="10" font-weight="400" fill="#14532d">SLO recovered?</text>
+    <rect x="1040" y="332" width="95" height="48" rx="8" fill="#bbf7d0"/><text x="1087" y="352" fill="#14532d">8 Learn</text><text x="1087" y="370" font-size="10" font-weight="400" fill="#14532d">PIR·calibration</text>
+  </g>
+  <g stroke="#9a3412" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="370" y1="356" x2="379" y2="356"/><line x1="480" y1="356" x2="489" y2="356"/><line x1="590" y1="356" x2="599" y2="356"/>
+    <line x1="700" y1="356" x2="709" y2="356"/><line x1="810" y1="356" x2="819" y2="356"/><line x1="920" y1="356" x2="929" y2="356"/><line x1="1030" y1="356" x2="1039" y2="356"/>
+  </g>
+
+  <!-- safety chain -->
+  <rect x="270" y="400" width="865" height="92" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+  <text x="285" y="422" font-size="15" font-weight="700" fill="#991b1b">🛡 Safety Gate Chain (code-enforced — every action must pass ALL gates)</text>
+  <g font-size="12" font-weight="600" fill="#7f1d1d" text-anchor="middle">
+    <rect x="285" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="333" y="452">Human</text><text x="333" y="467">Recency</text>
+    <rect x="391" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="439" y="461">Emergency</text>
+    <rect x="497" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="545" y="452">Self-Heal</text><text x="545" y="467">Conflict</text>
+    <rect x="603" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="651" y="461">Sync Window</text>
+    <rect x="709" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="757" y="461">Idempotency</text>
+    <rect x="815" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="863" y="452">Blast</text><text x="863" y="467">Radius</text>
+    <rect x="921" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="969" y="461">Autonomy</text>
+    <rect x="1027" y="436" width="96" height="40" rx="6" fill="#fff" stroke="#f87171"/><text x="1075" y="461">Approval ✔</text>
+  </g>
+  <line x1="870" y1="380" x2="870" y2="398" stroke="#dc2626" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- core support -->
+  <g font-size="13" text-anchor="middle">
+    <rect x="270" y="506" width="205" height="70" rx="8" fill="#fff" stroke="#ea580c"/><text x="372" y="532" font-weight="700" fill="#9a3412">SLO Engine</text><text x="372" y="552" font-size="11" fill="#7c2d12">burn rate · error budget</text><text x="372" y="567" font-size="11" fill="#7c2d12">resets · gaps · exclusions</text>
+    <rect x="490" y="506" width="205" height="70" rx="8" fill="#fff" stroke="#ea580c"/><text x="592" y="532" font-weight="700" fill="#9a3412">Attribution</text><text x="592" y="552" font-size="11" fill="#7c2d12">LLM proposes →</text><text x="592" y="567" font-size="11" fill="#7c2d12">code verifies vs evidence</text>
+    <rect x="710" y="506" width="205" height="70" rx="8" fill="#fff" stroke="#ea580c"/><text x="812" y="532" font-weight="700" fill="#9a3412">Lifecycle State Machine</text><text x="812" y="552" font-size="11" fill="#7c2d12">open → planned → approved</text><text x="812" y="567" font-size="11" fill="#7c2d12">→ executed → verified → closed</text>
+    <rect x="930" y="506" width="205" height="70" rx="8" fill="#fff" stroke="#ea580c"/><text x="1032" y="532" font-weight="700" fill="#9a3412">Kill Switch + Autonomy</text><text x="1032" y="552" font-size="11" fill="#7c2d12">human override anytime</text><text x="1032" y="567" font-size="11" fill="#7c2d12">agent trajectory logged</text>
+  </g>
+
+  <!-- PORTS bar -->
+  <rect x="250" y="608" width="900" height="36" rx="8" fill="#334155"/>
+  <text x="700" y="632" text-anchor="middle" font-size="14" font-weight="600" fill="#f8fafc">PORTS (interfaces) — adapters swapped via config/adapters.yaml, zero code change</text>
+  <line x1="700" y1="590" x2="700" y2="606" stroke="#475569" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- ADAPTERS -->
+  <g font-size="12" text-anchor="middle">
+    <rect x="250" y="664" width="170" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="335" y="688" font-size="14" font-weight="700" fill="#14532d">Telemetry</text><text x="335" y="708" fill="#166534">Fixtures (A–R)</text><text x="335" y="726" fill="#166534">Prometheus · Loki</text><text x="335" y="744" fill="#166534">Tempo (OTel)</text>
+
+    <rect x="432" y="664" width="170" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="517" y="688" font-size="14" font-weight="700" fill="#14532d">Reasoning</text><text x="517" y="708" fill="#166534">Rules engine</text><text x="517" y="726" fill="#166534">Local LLM (Ollama)</text><text x="517" y="744" fill="#166534">Fault injector (R)</text>
+
+    <rect x="614" y="664" width="170" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="699" y="688" font-size="14" font-weight="700" fill="#14532d">Remediation</text><text x="699" y="708" fill="#166534">Simulated</text><text x="699" y="726" fill="#166534">GitOps → GitHub PR</text><text x="699" y="744" fill="#166534">(human merges)</text>
+
+    <rect x="796" y="664" width="170" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="881" y="688" font-size="14" font-weight="700" fill="#14532d">Store</text><text x="881" y="708" fill="#166534">SQLite / Postgres</text><text x="881" y="726" fill="#166534">Event store (append)</text><text x="881" y="744" fill="#166534">+ Outbox table</text>
+
+    <rect x="978" y="664" width="172" height="96" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+    <text x="1064" y="688" font-size="14" font-weight="700" fill="#14532d">Notify / Clock</text><text x="1064" y="708" fill="#166534">Log · Webhook</text><text x="1064" y="726" fill="#166534">UTC clock</text><text x="1064" y="744" fill="#166534">(BST in UI)</text>
+  </g>
+  <g stroke="#475569" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="335" y1="644" x2="335" y2="662"/><line x1="517" y1="644" x2="517" y2="662"/><line x1="699" y1="644" x2="699" y2="662"/><line x1="881" y1="644" x2="881" y2="662"/><line x1="1064" y1="644" x2="1064" y2="662"/>
+  </g>
+
+  <!-- External systems -->
+  <text x="700" y="800" text-anchor="middle" font-size="13" font-weight="700" fill="#475569">EXTERNAL</text>
+  <g font-size="12" text-anchor="middle">
+    <rect x="250" y="812" width="170" height="52" rx="8" fill="#fff" stroke="#64748b" stroke-dasharray="5 3"/><text x="335" y="834" font-weight="600" fill="#0f172a">Service Mesh (Istio)</text><text x="335" y="851" fill="#475569">Kolapata Pay services</text>
+    <rect x="432" y="812" width="170" height="52" rx="8" fill="#fff" stroke="#64748b" stroke-dasharray="5 3"/><text x="517" y="834" font-weight="600" fill="#0f172a">Ollama</text><text x="517" y="851" fill="#475569">gemma4 · qwen2.5 (local)</text>
+    <rect x="614" y="812" width="170" height="52" rx="8" fill="#fff" stroke="#64748b" stroke-dasharray="5 3"/><text x="699" y="834" font-weight="600" fill="#0f172a">GitHub repo</text><text x="699" y="851" fill="#475569">k8s/istio-mesh.yaml</text>
+  </g>
+  <g stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3">
+    <line x1="335" y1="760" x2="335" y2="810"/><line x1="517" y1="760" x2="517" y2="810"/><line x1="699" y1="760" x2="699" y2="810"/>
+  </g>
+
+  <!-- Worker -->
+  <rect x="1180" y="664" width="190" height="96" rx="10" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"/>
+  <text x="1275" y="690" text-anchor="middle" font-size="14" font-weight="700" fill="#713f12">Outbox Worker</text>
+  <text x="1275" y="710" text-anchor="middle" font-size="11" fill="#854d0e">claims rows atomically</text>
+  <text x="1275" y="726" text-anchor="middle" font-size="11" fill="#854d0e">runs PRs / notifications</text>
+  <text x="1275" y="742" text-anchor="middle" font-size="11" fill="#854d0e">at-most-once · retries</text>
+  <path d="M966,700 C1060,640 1150,640 1180,700" fill="none" stroke="#ca8a04" stroke-width="2" marker-end="url(#a)"/>
+  <path d="M1275,760 C1275,850 820,870 786,840" fill="none" stroke="#ca8a04" stroke-width="2" marker-end="url(#a)"/>
+
+  <!-- Legend / principles -->
+  <rect x="1180" y="290" width="190" height="300" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="1275" y="316" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">Key Principles</text>
+  <g font-size="12" fill="#334155">
+    <text x="1195" y="346">🧩 Hexagonal: swap any</text><text x="1215" y="362">adapter via YAML</text>
+    <text x="1195" y="390">🛡 Guardrails in code,</text><text x="1215" y="406">not in prompts</text>
+    <text x="1195" y="434">🙋 Refuses when a human /</text><text x="1215" y="450">other controller owns it</text>
+    <text x="1195" y="478">📜 Event-sourced audit,</text><text x="1215" y="494">fully replayable</text>
+    <text x="1195" y="522">♻ HA: 2 APIs + worker,</text><text x="1215" y="538">zero lost/duplicate actions</text>
+    <text x="1195" y="566">💸 100% local &amp; free</text>
+  </g>
+  <rect x="40" y="290" width="170" height="300" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="125" y="316" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">Human Control</text>
+  <g font-size="12" fill="#334155">
+    <text x="55" y="346">✔ Confirm attribution</text>
+    <text x="55" y="374">✔ Edit / approve plan</text>
+    <text x="55" y="388" font-size="10" fill="#64748b">  (plan hash re-locks)</text>
+    <text x="55" y="416">✔ Merge GitOps PR</text>
+    <text x="55" y="444">✔ Verify &amp; close</text>
+    <text x="55" y="472">⛔ Kill switch</text>
+    <text x="55" y="500">🎚 Autonomy level</text>
+  </g>
+  <line x1="210" y1="440" x2="268" y2="440" stroke="#15803d" stroke-width="2" marker-end="url(#g)"/>
+</svg>

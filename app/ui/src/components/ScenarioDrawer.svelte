@@ -132,6 +132,23 @@
       </div>
 
       <div class="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <!-- Live mesh detection (real telemetry + real Git history) -->
+        <section class="rounded-xl border border-sky-400/30 bg-sky-400/[0.06] p-4">
+          <h3 class="font-display text-xs font-bold tracking-wider text-sky-300 uppercase">Live Kolapata Pay mesh</h3>
+          <p class="mt-1 text-xs text-stone-300">
+            Runs the full pipeline on real Prometheus, Loki and Tempo data and the GitOps controller's commit history.
+            Switches telemetry to <span class="font-mono">mesh</span>.
+          </p>
+          <button
+            type="button"
+            disabled={busy || runningScenarioId !== null}
+            onclick={() => onRunScenario('live-mesh')}
+            class="mt-3 w-full rounded-xl border border-sky-400/45 bg-sky-400/15 px-3 py-2 text-xs font-bold text-sky-200 transition-colors duration-200 hover:bg-sky-400/25 disabled:opacity-40"
+          >
+            {runningScenarioId === 'live-mesh' ? 'Analysing live mesh…' : 'Detect from live mesh'}
+          </button>
+        </section>
+
         <!-- Guided Judge Demo Presets -->
         <section>
           <div class="mb-2.5 flex items-center justify-between">

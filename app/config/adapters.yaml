@@ -27,16 +27,16 @@ gitops:                     # remediation: gitops opens real PRs here; the token
 
 llm:
   provider: ollama
-  model: gemma4:e4b
+  model: chabagan-ops:4b
   endpoint: http://localhost:11434
-  timeout_seconds: 30
+  timeout_seconds: 60
   temperature: 0.0
   num_ctx: 4096
+  think: false
+  use_system_prompt: true
   format: "json"
   supported_local_models:
-    - gemma4:e4b
-    - gemma4:e2b
-    - qwen2.5-coder:7b
+    - chabagan-ops:4b        # fine-tuned Qwen3-4B (training/), registered by export_ollama.py
 
 stack:
   prometheus_url: http://localhost:9090

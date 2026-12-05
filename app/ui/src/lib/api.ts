@@ -337,7 +337,14 @@ function normalizePlan(raw: unknown): RecoveryPlan | null {
       executed_at: a.executed_at ? String(a.executed_at) : null,
       outcome: a.outcome ? String(a.outcome) : null,
       replayed_count: Number(a.replayed_count ?? 0),
+      parameters: (a.parameters && typeof a.parameters === 'object') ? (a.parameters as Record<string, unknown>) : undefined,
+      evidence_ids: Array.isArray(a.evidence_ids) ? (a.evidence_ids as unknown[]).map(String) : undefined,
+      compensation_action: a.compensation_action ? String(a.compensation_action) : undefined,
     })),
+    rationale: p.rationale ? String(p.rationale) : undefined,
+    created_by: p.created_by ? String(p.created_by) : undefined,
+    edited_by: p.edited_by ? String(p.edited_by) : null,
+    edit_notes: Array.isArray(p.edit_notes) ? (p.edit_notes as unknown[]).map((n) => (typeof n === 'string' ? n : JSON.stringify(n))) : [],
     safety_gates: normalizeSafetyGates(p.safety_gates ?? p.safety_checks ?? p.gates),
     approved_by: p.approved_by ? String(p.approved_by) : null,
     approved_at: p.approved_at ? String(p.approved_at) : null,
@@ -364,6 +371,7 @@ function normalizeAttribution(raw: unknown): Attribution | null {
     change_timestamp: a.change_timestamp ? String(a.change_timestamp) : null,
     change_message: a.change_message ? String(a.change_message) : null,
     mechanism: a.mechanism ? String(a.mechanism) : null,
+    discriminator: a.discriminator ? String(a.discriminator) : null,
     response_flags: a.response_flags ? String(a.response_flags) : null,
     reporter: a.reporter ? String(a.reporter) : null,
     narrative: a.narrative ?? a.explanation ?? a.summary ? String(a.narrative ?? a.explanation ?? a.summary) : null,
@@ -446,6 +454,9 @@ function normalizeTrajectory(raw: unknown): TrajectoryStep[] {
         reason: String(v.reason ?? v.message ?? ''),
       })),
       model: modelName ? String(modelName) : null,
+      reasoning_summary: meta.reasoning_summary ? String(meta.reasoning_summary) : null,
+      model_thinking: meta.model_thinking ? String(meta.model_thinking) : null,
+      model_output: meta.model_output ? String(meta.model_output) : null,
       prompt_tokens: promptTok,
       completion_tokens: compTok,
       tokens_used: totalTok,
@@ -491,7 +502,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
 
   return {
     id: String(raw.id ?? raw.incident_id ?? 'INC-UNKNOWN'),
-    scenario_id: raw.scenario_id ? String(raw.scenario_id) : undefined,
+    scenario_id: raw.scenario_id ?? raw.scenario ? String(raw.scenario_id ?? raw.scenario) : undefined,
     dataset: raw.dataset ? String(raw.dataset) : undefined,
     service: String(raw.service ?? 'payments-api'),
     title: String(raw.title ?? raw.summary ?? `Incident on ${raw.service ?? 'payments-api'}`),
@@ -503,6 +514,7 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
     slo: normalizeSloSummary(raw.slo_evaluation ?? raw.slo ?? raw.indicator ?? raw.burn_rate_result ?? raw.observation),
     blast_radius: (raw.blast_radius as IncidentDetail['blast_radius']) || null,
     attribution: normalizeAttribution(raw.attribution),
+    ai: ((raw.metadata as Record<string, unknown> | undefined)?.ai as IncidentDetail['ai']) ?? null,
     plan: primaryPlan,
     plans: plansRaw.map((p) => normalizePlan(p)).filter(Boolean) as RecoveryPlan[],
     verification:
@@ -541,6 +553,63 @@ export function normalizeIncident(raw: Record<string, unknown>): IncidentDetail 
 
 // ---------- API Methods ----------
 
+export interface GitopsCheck {
+  name: string;
+  state: string;
+  url?: string;
+}
+
+export interface GitopsFileDiff {
+  filename?: string;
+  status?: string;
+  additions?: number;
+  deletions?: number;
+  patch?: string;
+}
+
+export interface GitopsCommitInfo {
+  sha?: string;
+  message?: string;
+  author?: string;
+  date?: string;
+  html_url?: string;
+  files?: GitopsFileDiff[];
+  error?: string;
+}
+
+export interface GitopsActionStatus {
+  agent_diff?: string;
+  agent_commit_sha?: string;
+  fix_commits?: GitopsCommitInfo[];
+  fix_files?: GitopsFileDiff[];
+  cause?: GitopsCommitInfo;
+  code_error?: string;
+  head_sha?: string;
+  plan_id: string;
+  action_id: string;
+  repo: string;
+  branch: string;
+  pr_number?: number;
+  pr_url?: string;
+  title?: string;
+  pr_state?: string;
+  merged?: boolean;
+  merged_at?: string | null;
+  merged_by?: string | null;
+  merge_commit_sha?: string | null;
+  checks?: GitopsCheck[];
+  checks_passed?: boolean;
+  controller?: { name?: string; synced_revision?: string; last_sync_at?: string; self_heal?: boolean; error?: string };
+  sync_confirmed?: boolean;
+  error?: string;
+}
+
+export interface GitopsStatus {
+  incident_id: string;
+  remediation_adapter: string;
+  actions: GitopsActionStatus[];
+}
+
 export const api = {
   async getAuthAccounts(): Promise<AuthAccount[]> {
     const res = await request<unknown>('/auth/accounts');
@@ -572,6 +641,7 @@ export const api = {
       display_name: String(u.display_name ?? u.username ?? username),
       role: String(u.role ?? 'sre-oncall'),
       team: u.team ? String(u.team) : undefined,
+      owns_team: u.owns_team ? String(u.owns_team) : undefined,
       permissions: (u.permissions as AuthUser['permissions']) ?? {},
     };
     return {
@@ -590,6 +660,7 @@ export const api = {
       display_name: String(u.display_name ?? u.actor_id ?? 'Operator'),
       role: String(u.role ?? 'sre-oncall'),
       team: u.team ? String(u.team) : undefined,
+      owns_team: u.owns_team ? String(u.owns_team) : undefined,
       permissions: (u.permissions as AuthUser['permissions']) ?? {},
     };
   },
@@ -642,6 +713,20 @@ export const api = {
     } catch {
       return { connected: false };
     }
+  },
+
+  async getIncidentGitops(id: string): Promise<GitopsStatus> {
+    return request<GitopsStatus>(`/incidents/${encodeURIComponent(id)}/gitops`);
+  },
+
+  async mergeGitopsPr(
+    id: string,
+    body: { action_id: string; code: string; reason?: string }
+  ): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/incidents/${encodeURIComponent(id)}/gitops/merge`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 
   async triggerLiveMeshChaos(fault: 'connection-pool' | 'canary-fail' | 'latency'): Promise<Record<string, unknown>> {
@@ -838,6 +923,14 @@ export const api = {
     );
   },
 
+  async dismissIncident(id: string, reason: string, ctx: RequestContext): Promise<unknown> {
+    return request(
+      `/incidents/${encodeURIComponent(id)}/dismiss`,
+      { method: 'POST', body: JSON.stringify({ reason, actor: ctx.actor }) },
+      ctx
+    );
+  },
+
   async closeIncident(
     id: string,
     body: { recovery_summary?: string; budget_consumed_pct?: number; notes?: string },
@@ -949,6 +1042,18 @@ export const api = {
       incident: incRaw ? normalizeIncident(incRaw) : undefined,
       raw: res,
     };
+  },
+
+  async detectLiveIncident(
+    ctx: RequestContext
+  ): Promise<{ incident?: IncidentDetail; raw: Record<string, unknown> }> {
+    const res = await request<Record<string, unknown>>(
+      `/incidents/detect-live`,
+      { method: 'POST', body: JSON.stringify({ actor: ctx.actor }) },
+      ctx
+    );
+    const incRaw = (res.incident ?? null) as Record<string, unknown> | null;
+    return { incident: incRaw ? normalizeIncident(incRaw) : undefined, raw: res };
   },
 
   async getIncidentTimeSeries(id: string): Promise<IncidentTimeSeries> {
@@ -1159,9 +1264,9 @@ export const api = {
       ? (res.supported_local_models as unknown[]).map(String)
       : ['gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b'];
     return {
-      telemetry: tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
+      telemetry: tel === 'mesh' ? 'mesh' : tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
       reasoning: reas === 'llm' || reas === 'fault' ? reas : 'rules',
-      remediation: rem === 'git_pr' ? 'git_pr' : 'simulated',
+      remediation: rem === 'gitops' ? 'gitops' : rem === 'git_pr' ? 'git_pr' : 'simulated',
       store: nested.store ? String(nested.store) : undefined,
       llm_model: String(res.llm_model ?? nested.llm_model ?? models[0] ?? 'gemma4:e4b'),
       llm_provider: res.llm_provider ? String(res.llm_provider) : 'ollama',
@@ -1183,9 +1288,9 @@ export const api = {
       ? (res.supported_local_models as unknown[]).map(String)
       : ['gemma4:e4b', 'gemma4:e2b', 'qwen2.5-coder:7b'];
     return {
-      telemetry: tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
+      telemetry: tel === 'mesh' ? 'mesh' : tel === 'live' || tel === 'stack' ? 'live' : 'fixture',
       reasoning: reas === 'llm' || reas === 'fault' ? reas : 'rules',
-      remediation: rem === 'git_pr' ? 'git_pr' : 'simulated',
+      remediation: rem === 'gitops' ? 'gitops' : rem === 'git_pr' ? 'git_pr' : 'simulated',
       store: nested.store ? String(nested.store) : undefined,
       llm_model: String(res.llm_model ?? nested.llm_model ?? config.llm_model ?? models[0] ?? 'gemma4:e4b'),
       llm_provider: res.llm_provider ? String(res.llm_provider) : 'ollama',

@@ -17,7 +17,8 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field as dc_field, replace as dc_replace
 from datetime import timedelta
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+import time
 import uuid
 
 from app.core.attribution import AttributionEngine, validate_evidence_links
@@ -83,6 +84,18 @@ class DomainEventBus:
 
     def __init__(self) -> None:
         self._subscribers: Dict[str, List[EventHandler]] = defaultdict(list)
+        self._activity_handlers: List[Callable[[Dict[str, Any]], None]] = []
+
+    def on_activity(self, handler: Callable[[Dict[str, Any]], None]) -> None:
+        """Subscribe to live agent activity (stage started, step recorded, model called)."""
+        self._activity_handlers.append(handler)
+
+    def emit_activity(self, item: Dict[str, Any]) -> None:
+        for handler in list(self._activity_handlers):
+            try:
+                handler(dict(item))
+            except Exception:
+                continue
 
     def subscribe(self, event_type: str, handler: EventHandler) -> None:
         """Subscribe to a specific AuditEventType value or '*' for all events."""
@@ -132,6 +145,55 @@ class PipelineContext:
 # ---------------------------------------------------------------------------
 # 8-Stage Pipes & Filters Orchestrator + Driving Command Port Implementation
 # ---------------------------------------------------------------------------
+
+
+def reconcile_model_plan(
+    model: Optional[Dict[str, Any]],
+    actions: List[Any],
+    attribution: Optional[Any],
+) -> Tuple[List[Any], Optional[Dict[str, Any]]]:
+    """Let a guardrail-approved model plan choose among the safe recovery-ladder actions.
+
+    The model decides which rung to take, and its rationale becomes the plan's rationale, but only
+    inside the safety envelope computed by code: the rung must be one the ladder allows for this
+    incident, the target must be the attributed object, and a config value must equal the last known
+    good value. Anything else keeps the rules' plan and records the disagreement for the operator.
+    """
+    if not model:
+        return actions, None
+    level = str(model.get("ladder_level", "")).strip()
+    target = str(model.get("target", "")).strip()
+    field = str(model.get("field", "")).strip()
+    to_value = str(model.get("to_value", "")).strip()
+    expected_target = (
+        f"{attribution.object_kind}/{attribution.object_name}"
+        if attribution is not None and getattr(attribution, "object_name", "") and not getattr(attribution, "abstained", False)
+        else ""
+    )
+    match = next((a for a in actions if a.ladder_level.value == level), None)
+    reasons: List[str] = []
+    if match is None:
+        reasons.append(f"rung '{level or 'none'}' is not one the safety ladder allows for this incident")
+    if expected_target and target and target != expected_target and target != (match.target if match else ""):
+        reasons.append(f"target '{target}' is not the attributed object '{expected_target}'")
+    if match is not None:
+        want_field = str(match.parameters.get("field", ""))
+        want_value = str(match.parameters.get("to_value", ""))
+        if want_field and field and field != want_field:
+            reasons.append(f"field '{field}' differs from the attributed field '{want_field}'")
+        if want_value and to_value and to_value != want_value:
+            reasons.append(f"value '{to_value}' is not the last known good value '{want_value}'")
+    decision = {
+        "model_ladder_level": level,
+        "model_target": target,
+        "model_field": field,
+        "model_to_value": to_value,
+        "rationale": str(model.get("rationale", ""))[:1000],
+    }
+    if reasons or match is None:
+        return actions, {**decision, "status": "kept_rules", "reasons": reasons}
+    ordered = [match] + [a for a in actions if a is not match]
+    return ordered, {**decision, "status": "adopted", "reasons": []}
 
 
 class IncidentPipeline(IncidentCommandPort):
@@ -223,6 +285,21 @@ class IncidentPipeline(IncidentCommandPort):
     ) -> None:
         inc.tool_calls_used += tool_calls
         inc.tokens_used += tokens_used
+        self._event_bus.emit_activity(
+            {
+                "at": self._clock.now_iso(),
+                "kind": "step",
+                "incident_id": inc.id,
+                "stage": stage,
+                "actor": actor,
+                "action": action,
+                "text": output_summary[:400],
+                "input": input_summary[:300],
+                "guardrail": (
+                    {"layer": verdict.layer, "allowed": verdict.allowed, "reason": verdict.reason[:200]} if verdict else None
+                ),
+            }
+        )
         inc.trajectory.append(
             TrajectoryStep(
                 step_number=len(inc.trajectory) + 1,
@@ -273,17 +350,50 @@ class IncidentPipeline(IncidentCommandPort):
         )
 
         # Execute 8 ordered Pipes & Filters stages
-        self._stage_1_collect(ctx)
-        self._stage_2_observe(ctx)
-        self._stage_3_correlate(ctx)
-        self._stage_4_attribute(ctx)
-        self._stage_5_decide(ctx)
-        self._stage_6_remediate(ctx)
-        self._stage_7_verify(ctx)
-        self._stage_8_learn(ctx)
+        run_id = uuid.uuid4().hex[:8]
+        stages = [
+            ("Collect", "Reading metrics, logs, traces and change history", self._stage_1_collect),
+            ("Observe", "Applying exclusions and computing the SLI and burn rate", self._stage_2_observe),
+            ("Correlate", "Joining evidence by trace and request IDs", self._stage_3_correlate),
+            ("Attribute", "Classifying failures and ranking candidate changes", self._stage_4_attribute),
+            ("Decide", "Proposing a recovery plan and checking it against guardrails", self._stage_5_decide),
+            ("Remediate", "Running the safety gate chain", self._stage_6_remediate),
+            ("Verify", "Recording what still needs verification", self._stage_7_verify),
+            ("Learn", "Updating calibration and operator corrections", self._stage_8_learn),
+        ]
+        self._activity(run_id, ctx, "run_started", f"Analysing {service} ({scenario or 'live'})")
+        for idx, (name, what, fn) in enumerate(stages, start=1):
+            self._activity(run_id, ctx, "stage_started", what, stage=name, stage_index=idx)
+            started = time.perf_counter()
+            fn(ctx)
+            self._activity(
+                run_id, ctx, "stage_finished", what, stage=name, stage_index=idx,
+                duration_ms=round((time.perf_counter() - started) * 1000.0, 1),
+            )
 
         assert ctx.incident is not None
+        self._activity(
+            run_id, ctx, "run_finished",
+            f"{ctx.incident.id}: {ctx.incident.status.value}, {ctx.incident.severity.value}",
+            incident_id=ctx.incident.id,
+        )
         return ctx.incident
+
+    def _activity(self, run_id: str, ctx: "PipelineContext", kind: str, text: str, **extra: Any) -> None:
+        inc = ctx.incident
+        self._event_bus.emit_activity(
+            {
+                "run_id": run_id,
+                "at": self._clock.now_iso(),
+                "kind": kind,
+                "text": text,
+                "service": ctx.service,
+                "scenario": ctx.scenario,
+                "incident_id": inc.id if inc is not None else None,
+                "reasoning": getattr(self._reasoning, "adapter_name", "unknown"),
+                **extra,
+            }
+        )
 
     def _stage_1_collect(self, ctx: PipelineContext) -> None:
         ctx.observations = self._metrics.get_request_observations(ctx.service)
@@ -567,6 +677,8 @@ class IncidentPipeline(IncidentCommandPort):
         if inc.status == IncidentStatus.NEEDS_REVIEW:
             return
 
+        model_plan: Optional[Dict[str, Any]] = None
+        model_name = ""
         # If reasoning adapter is non-rules (e.g., llm or fault), validate its output through R16 guardrails
         if self._reasoning.adapter_name != "rules":
             bundle = {
@@ -574,73 +686,171 @@ class IncidentPipeline(IncidentCommandPort):
                 "service": inc.service,
                 "known_evidence_ids": sorted(ctx.known_evidence_ids),
                 "attribution": inc.attribution.object_name if inc.attribution else "",
+                # The telemetry the model reasons over (untrusted text is wrapped by the adapter).
+                "services": list(ctx.services),
+                "metrics": list(ctx.metrics),
+                "logs": list(ctx.logs),
+                "spans": list(ctx.spans),
+                "changes": list(ctx.changes),
+                # The safety envelope code computed for this incident: the model chooses among these, nothing else.
+                "allowed_plans": [
+                    {
+                        "ladder_level": a.ladder_level.value,
+                        "action": a.action,
+                        "target": a.target,
+                        "field": str(a.parameters.get("field", "")),
+                        "to_value": str(a.parameters.get("to_value", "")),
+                    }
+                    for a in propose_ladder_actions(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
+                ],
             }
-            try:
-                resp = self._reasoning.propose_plan(inc, bundle)
-            except Exception as exc:
-                # AI unavailable -> preserve observations and route to manual review!
-                validate_transition(inc.status, IncidentStatus.NEEDS_REVIEW)
-                inc.status = IncidentStatus.NEEDS_REVIEW
-                self._emit_audit(
-                    inc,
-                    AuditEventType.REVIEW_REQUESTED,
-                    self._reasoning.adapter_name,
-                    f"Reasoning adapter unavailable ({exc}); input preserved and routed to NEEDS_REVIEW",
-                )
-                return
-
-            if resp.error:
-                validate_transition(inc.status, IncidentStatus.NEEDS_REVIEW)
-                inc.status = IncidentStatus.NEEDS_REVIEW
-                self._emit_audit(
-                    inc,
-                    AuditEventType.REVIEW_REQUESTED,
-                    self._reasoning.adapter_name,
-                    f"Reasoning processing failure ({resp.error}); routed to NEEDS_REVIEW",
-                )
-                return
-
-            since_1h = (self._clock.now() - timedelta(hours=1)).isoformat()
-            actions_1h = self._store.count_actions_since(since_1h)
-            parsed, verdicts = self._guardrails.validate_reasoning_output(
-                raw_text=resp.raw_text,
-                known_evidence_ids=ctx.known_evidence_ids,
-                incident=inc,
-                actions_in_last_hour=actions_1h,
+            self._event_bus.emit_activity(
+                {
+                    "at": self._clock.now_iso(),
+                    "kind": "model_call_started",
+                    "incident_id": inc.id,
+                    "stage": "Reason",
+                    "actor": getattr(self._reasoning, "adapter_name", "reasoning"),
+                    "text": f"Asking {getattr(self._reasoning, 'adapter_name', 'the reasoning adapter')} to propose a plan "
+                    f"from {len(bundle.get('known_evidence_ids', []))} evidence IDs",
+                }
             )
-            for v in verdicts:
-                inc.guardrail_verdicts.append(v)
-                if not v.allowed:
+            is_fault_adapter = self._reasoning.adapter_name == "fault"
+            if is_fault_adapter and hasattr(self._reasoning, "reset"):
+                self._reasoning.reset()
+            max_fault_steps = (
+                min(12, len(self._reasoning.list_faults()))
+                if is_fault_adapter and hasattr(self._reasoning, "list_faults")
+                else 1
+            )
+            max_fault_steps = max(1, max_fault_steps)
+
+            for _step_idx in range(max_fault_steps):
+                try:
+                    resp = self._reasoning.propose_plan(inc, bundle)
+                except Exception as exc:
+                    # AI unavailable -> preserve observations and route to manual review!
+                    validate_transition(inc.status, IncidentStatus.NEEDS_REVIEW)
+                    inc.status = IncidentStatus.NEEDS_REVIEW
                     self._emit_audit(
                         inc,
-                        AuditEventType.GUARDRAIL_TRIGGERED,
-                        f"guardrail:{v.layer}",
-                        v.reason,
-                        details={"layer": v.layer, "flagged": list(v.flagged_items)},
+                        AuditEventType.REVIEW_REQUESTED,
+                        self._reasoning.adapter_name,
+                        f"Reasoning adapter unavailable ({exc}); input preserved and routed to NEEDS_REVIEW",
                     )
-                    self._add_trajectory(
-                        inc,
-                        stage="Decide",
-                        actor=self._reasoning.adapter_name,
-                        action="propose_plan",
-                        input_summary=f"adapter={self._reasoning.adapter_name}",
-                        output_summary=f"REJECTED by {v.layer}: {v.reason}",
-                        tokens_used=resp.tokens_used,
-                        verdict=v,
-                    )
-                    if v.escalate:
-                        validate_transition(inc.status, IncidentStatus.ESCALATED)
-                        inc.status = IncidentStatus.ESCALATED
-                        self._emit_audit(
-                            inc,
-                            AuditEventType.INCIDENT_ESCALATED,
-                            f"guardrail:{v.layer}",
-                            f"Escalated with trajectory after {v.layer} guardrail breach: {v.reason}",
-                        )
                     return
 
-        # Deterministic recovery ladder plan proposal
+                if resp.error and not is_fault_adapter:
+                    validate_transition(inc.status, IncidentStatus.NEEDS_REVIEW)
+                    inc.status = IncidentStatus.NEEDS_REVIEW
+                    self._emit_audit(
+                        inc,
+                        AuditEventType.REVIEW_REQUESTED,
+                        self._reasoning.adapter_name,
+                        f"Reasoning processing failure ({resp.error}); routed to NEEDS_REVIEW",
+                    )
+                    return
+
+                model_meta = dict(getattr(self._reasoning, "last_call_telemetry", {}) or {})
+                self._event_bus.emit_activity(
+                    {
+                        "at": self._clock.now_iso(),
+                        "kind": "model_call_finished",
+                        "incident_id": inc.id,
+                        "stage": "Reason",
+                        "actor": f"{resp.provider}:{resp.model}" if getattr(resp, "model", None) else self._reasoning.adapter_name,
+                        "text": (model_meta.get("reasoning_summary") or "")[:600]
+                        or f"{'Answer received' if not resp.error else 'Fault output replayed: ' + str(resp.error)[:200]}",
+                        "tokens": resp.tokens_used,
+                        "duration_ms": resp.latency_ms,
+                        "response_preview": (resp.raw_text or "")[:1200],
+                    }
+                )
+                since_1h = (self._clock.now() - timedelta(hours=1)).isoformat()
+                actions_1h = self._store.count_actions_since(since_1h)
+                parsed, verdicts = self._guardrails.validate_reasoning_output(
+                    raw_text=resp.raw_text,
+                    known_evidence_ids=ctx.known_evidence_ids,
+                    incident=inc,
+                    actions_in_last_hour=actions_1h,
+                )
+                blocked_any = False
+                for v in verdicts:
+                    inc.guardrail_verdicts.append(v)
+                    if not v.allowed:
+                        blocked_any = True
+                        self._emit_audit(
+                            inc,
+                            AuditEventType.GUARDRAIL_TRIGGERED,
+                            f"guardrail:{v.layer}",
+                            v.reason,
+                            details={"layer": v.layer, "flagged": list(v.flagged_items), "model": resp.model},
+                        )
+                        self._add_trajectory(
+                            inc,
+                            stage="Decide",
+                            actor=resp.model or self._reasoning.adapter_name,
+                            action="propose_plan",
+                            input_summary=f"adapter={self._reasoning.adapter_name} ({resp.model})",
+                            output_summary=f"REJECTED by {v.layer}: {v.reason}",
+                            tokens_used=resp.tokens_used,
+                            verdict=v,
+                        )
+                        if v.escalate:
+                            validate_transition(inc.status, IncidentStatus.ESCALATED)
+                            inc.status = IncidentStatus.ESCALATED
+                            self._emit_audit(
+                                inc,
+                                AuditEventType.INCIDENT_ESCALATED,
+                                f"guardrail:{v.layer}",
+                                f"Escalated with trajectory after {v.layer} guardrail breach: {v.reason}",
+                            )
+                            return
+                if blocked_any:
+                    if is_fault_adapter:
+                        continue
+                    return
+                model_plan = parsed if isinstance(parsed, dict) else None
+                model_name = f"{resp.provider}:{resp.model}" if getattr(resp, "model", None) else self._reasoning.adapter_name
+                if not is_fault_adapter:
+                    break
+            if is_fault_adapter and inc.status != IncidentStatus.ESCALATED:
+                validate_transition(inc.status, IncidentStatus.NEEDS_REVIEW)
+                inc.status = IncidentStatus.NEEDS_REVIEW
+                return
+
+        # Safety envelope: the recovery ladder computed by code. The model chooses inside it.
         actions = propose_ladder_actions(inc, inc.attribution, inc.slo_evaluation, self._agent_config)
+        actions, ai_decision = reconcile_model_plan(model_plan, actions, inc.attribution)
+        if model_plan is not None:
+            unknowns = model_plan.get("unknowns")
+            intent = str(model_plan.get("change_intent", "")).strip().lower()
+            inc.metadata["ai"] = {
+                "model": model_name,
+                "narrative": str(model_plan.get("narrative") or model_plan.get("rationale") or "")[:1500],
+                "unknowns": [str(u)[:300] for u in unknowns][:6] if isinstance(unknowns, list) else [],
+                "change_intent": intent if intent in ("mistake", "mitigation", "unclear") else "unclear",
+                "decision": ai_decision,
+                "provenance": "proposed",
+            }
+            adopted = bool(ai_decision and ai_decision["status"] == "adopted")
+            self._add_trajectory(
+                inc,
+                stage="Decide",
+                actor=model_name,
+                action="choose_recovery_action",
+                input_summary=f"model rung={ai_decision.get('model_ladder_level') if ai_decision else ''}, "
+                f"safe rungs={[a.ladder_level.value for a in actions]}",
+                output_summary=(
+                    f"ADOPTED model choice '{ai_decision['model_ladder_level']}' within the safety ladder"
+                    if adopted
+                    else "KEPT rules plan; model disagreed: " + "; ".join((ai_decision or {}).get("reasons", []))
+                ),
+            )
+            if intent == "mitigation":
+                # The model read the change as a deliberate mitigation: never auto-act, ask a human.
+                for a in actions:
+                    a.requires_approval = True
         action_dicts = [
             {
                 "id": a.id,
@@ -662,10 +872,18 @@ class IncidentPipeline(IncidentCommandPort):
             incident_id=inc.id,
             actor=ctx.actor,
             actions=action_dicts,
-            rationale=f"Ordered recovery ladder plan for {inc.attribution.mechanism if inc.attribution else 'incident'}",
+            rationale=(
+                f"{model_name}: {ai_decision['rationale']}"
+                if ai_decision and ai_decision["status"] == "adopted" and ai_decision.get("rationale")
+                else f"Ordered recovery ladder plan for {inc.attribution.mechanism if inc.attribution else 'incident'}"
+                + (" (model proposal kept for review)" if ai_decision and ai_decision["status"] != "adopted" else "")
+            ),
             changes=ctx.changes,
             controllers=ctx.controllers,
             sync_windows=ctx.sync_windows,
+            reference_now_iso=(
+                str((ctx.raw_context.get("window") or {}).get("end") or "") or None
+            ),
         )
         reloaded = self._store.get_incident(inc.id)
         if reloaded is not None:
@@ -684,7 +902,7 @@ class IncidentPipeline(IncidentCommandPort):
     def _stage_6_remediate(self, ctx: PipelineContext) -> None:
         assert ctx.incident is not None
         inc = ctx.incident
-        if inc.status in (IncidentStatus.NEEDS_REVIEW, IncidentStatus.ESCALATED, IncidentStatus.RESOLVED):
+        if inc.status in (IncidentStatus.NEEDS_REVIEW, IncidentStatus.ESCALATED, IncidentStatus.RESOLVED, IncidentStatus.DISMISSED):
             return
         plan = inc.active_plan
         if plan is None or not plan.actions:
@@ -720,6 +938,9 @@ class IncidentPipeline(IncidentCommandPort):
                 controllers=ctx.controllers,
                 sync_windows=ctx.sync_windows,
                 extra_context=extra_ctx,
+                reference_now_iso=(
+                    str((ctx.raw_context.get("window") or {}).get("end") or "") or None
+                ),
             )
             reloaded = self._store.get_incident(inc.id)
             if reloaded is not None:
@@ -1008,6 +1229,22 @@ class IncidentPipeline(IncidentCommandPort):
             post_burn_rate=post_burn_rate,
             notes=notes,
         )
+
+    def dismiss_incident(self, incident_id: str, actor: str, reason: str, is_human: bool = True) -> Incident:
+        return self._lifecycle.dismiss_incident(incident_id=incident_id, actor=actor, reason=reason, is_human=is_human)
+
+    def record_operator_event(
+        self,
+        incident_id: str,
+        event_type: AuditEventType,
+        actor: str,
+        summary: str,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Record a human operator action taken outside the lifecycle (e.g. a GitOps PR merge)."""
+        inc = self._lifecycle._get_incident_or_404(incident_id)
+        self._lifecycle.record_audit(inc, event_type, actor, summary, details=details or {})
+        self._store.save_incident(inc)
 
     def evaluate_verification(
         self,

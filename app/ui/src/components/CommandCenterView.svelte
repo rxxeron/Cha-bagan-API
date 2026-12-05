@@ -112,7 +112,7 @@
     return { title: 'Engineering Governance', accent: 'text-sky-300 border-sky-400/35 bg-sky-400/10' };
   });
 
-  const activeIncidents = $derived(incidents.filter((i) => i.status !== 'RESOLVED'));
+  const activeIncidents = $derived(incidents.filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED'));
   const pendingApprovals = $derived(incidents.filter((i) => i.status === 'AWAITING_APPROVAL'));
   const sev1Count = $derived(activeIncidents.filter((i) => i.severity === 'SEV-1').length);
   const firingAlerts = $derived(alerts.filter((a) => a.status === 'firing'));
@@ -139,7 +139,7 @@
       if (found) return found;
     }
     if (selectedServiceSlug) {
-      const svcActive = serviceIncidents(selectedServiceSlug).filter((i) => i.status !== 'RESOLVED');
+      const svcActive = serviceIncidents(selectedServiceSlug).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
       if (svcActive[0]) return svcActive[0];
       return null;
     }
@@ -149,7 +149,7 @@
   const fleetStatuses = $derived.by((): Record<string, 'fault' | 'affected' | 'healthy' | 'muted'> => {
     const map: Record<string, 'fault' | 'affected' | 'healthy' | 'muted'> = {};
     for (const svc of services) {
-      const list = serviceIncidents(svc.name).filter((i) => i.status !== 'RESOLVED');
+      const list = serviceIncidents(svc.name).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
       if (list.some((i) => i.severity === 'SEV-1' || i.attribution?.object_name === svc.name)) {
         map[svc.name] = 'fault';
       } else if (list.length > 0) {
@@ -162,7 +162,7 @@
   });
 
   const reportedServicesCount = $derived(
-    services.filter((s) => serviceIncidents(s.name).some((i) => i.status !== 'RESOLVED')).length
+    services.filter((s) => serviceIncidents(s.name).some((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED')).length
   );
   const healthyServicesCount = $derived(Math.max(0, services.length - reportedServicesCount));
 
@@ -177,7 +177,7 @@
       return;
     }
     onSelectServiceSlug?.(name);
-    const svcActive = serviceIncidents(name).filter((i) => i.status !== 'RESOLVED');
+    const svcActive = serviceIncidents(name).filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
     focusedMeshIncidentId = svcActive[0]?.id ?? 'FLEET';
   }
 
@@ -199,7 +199,7 @@
 
   function serviceMetrics(name: string) {
     const list = serviceIncidents(name);
-    const active = list.filter((i) => i.status !== 'RESOLVED');
+    const active = list.filter((i) => i.status !== 'RESOLVED' && i.status !== 'DISMISSED');
     const primaryList = active.filter((i) => i.service === name);
     const latest = primaryList[0] ?? active[0] ?? list[0];
     const isDirectTarget = Boolean(latest && latest.service === name);
@@ -443,7 +443,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="font-display text-sm font-bold text-white">Mesh Topology</h2>
               <span class="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] text-stone-300">
-                {adapters.telemetry === 'live' ? 'Live telemetry' : 'Fixture scenarios'}
+                {adapters.telemetry === 'mesh' ? 'Live Kolapata mesh' : adapters.telemetry === 'live' ? 'Live telemetry' : 'Fixture scenarios'}
               </span>
               <span class="rounded-full border border-emerald-400/35 bg-emerald-400/10 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">
                 {healthyServicesCount}/{services.length} healthy
@@ -795,7 +795,7 @@
                   : adapters.reasoning === 'fault'
                     ? 'border-red-400/45 bg-red-500/15 text-red-200'
                     : 'border-sky-400/40 bg-sky-400/10 text-sky-200'}">
-                  {adapters.reasoning === 'llm' ? `LLM · ${adapters.llm_model || 'gemma4:e4b'}` : adapters.reasoning}
+                  {adapters.reasoning === 'llm' ? `LLM · ${adapters.llm_model || 'chabagan-ops:4b'}` : adapters.reasoning}
                 </span>
               </div>
             </div>
@@ -831,8 +831,7 @@
             <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
               <span class="text-stone-400">Engine:</span>
               {#each [
-                { label: 'Ollama · gemma4:e4b', next: { reasoning: 'llm' as const, llm_model: 'gemma4:e4b' }, active: adapters.reasoning === 'llm' && (adapters.llm_model === 'gemma4:e4b' || !adapters.llm_model) },
-                { label: 'Ollama · qwen2.5-coder:7b', next: { reasoning: 'llm' as const, llm_model: 'qwen2.5-coder:7b' }, active: adapters.reasoning === 'llm' && adapters.llm_model === 'qwen2.5-coder:7b' },
+                { label: 'Ollama · chabagan-ops:4b', next: { reasoning: 'llm' as const, llm_model: 'chabagan-ops:4b' }, active: adapters.reasoning === 'llm' && (adapters.llm_model === 'chabagan-ops:4b' || !adapters.llm_model) },
                 { label: 'Rules', next: { reasoning: 'rules' as const }, active: adapters.reasoning === 'rules' },
                 { label: 'Fault Replay', next: { reasoning: 'fault' as const }, active: adapters.reasoning === 'fault' },
               ] as opt (opt.label)}

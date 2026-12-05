@@ -109,7 +109,13 @@ ALLOWED_TRANSITIONS: Dict[IncidentStatus, Set[IncidentStatus]] = {
         IncidentStatus.NEEDS_REVIEW,
     },
     IncidentStatus.RESOLVED: set(),
+    IncidentStatus.DISMISSED: set(),
 }
+
+TERMINAL_STATUSES = frozenset({IncidentStatus.RESOLVED, IncidentStatus.DISMISSED})
+for _state, _targets in ALLOWED_TRANSITIONS.items():
+    if _state not in TERMINAL_STATUSES:
+        _targets.add(IncidentStatus.DISMISSED)
 
 PERMITTED_OPERATOR_ROLES: Set[str] = {
     "operator",
@@ -303,7 +309,7 @@ class IncidentLifecycleManager:
         # 2. ID resolution
         inc = self._get_incident_or_404(incident_id)
         # 5. State preconditions
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in TERMINAL_STATUSES:
             raise DomainError(
                 ErrorCode.INVALID_STATE_TRANSITION,
                 "Cannot modify attribution on a RESOLVED incident",
@@ -399,7 +405,7 @@ class IncidentLifecycleManager:
         if not actor or not actor.strip():
             raise DomainError(ErrorCode.VALIDATION_ERROR, "actor is required", detail="Provide actor.")
         inc = self._get_incident_or_404(incident_id)
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in TERMINAL_STATUSES:
             raise DomainError(
                 ErrorCode.INVALID_STATE_TRANSITION,
                 "Cannot modify a RESOLVED incident",
@@ -460,6 +466,7 @@ class IncidentLifecycleManager:
         changes: Sequence[ChangeRecord] = (),
         controllers: Sequence[ControllerInfo] = (),
         sync_windows: Sequence[SyncWindow] = (),
+        reference_now_iso: Optional[str] = None,
     ) -> RecoveryPlan:
         if not actor or not actions:
             raise DomainError(
@@ -468,7 +475,7 @@ class IncidentLifecycleManager:
                 detail="Provide actor and at least one recovery action.",
             )
         inc = self._get_incident_or_404(incident_id)
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in TERMINAL_STATUSES:
             raise DomainError(
                 ErrorCode.INVALID_STATE_TRANSITION,
                 "Cannot create a plan for a RESOLVED incident",
@@ -540,7 +547,7 @@ class IncidentLifecycleManager:
                 incident=inc,
                 action=built_actions[0],
                 actor=actor,
-                now_iso=self._clock.now_iso(),
+                now_iso=reference_now_iso or self._clock.now_iso(),
                 safety_config=self._safety_config,
                 agent_config=self._agent_config,
                 changes=changes,
@@ -791,6 +798,7 @@ class IncidentLifecycleManager:
         controllers: Sequence[ControllerInfo] = (),
         sync_windows: Sequence[SyncWindow] = (),
         extra_context: Optional[Dict[str, Any]] = None,
+        reference_now_iso: Optional[str] = None,
     ) -> RemediationResult:
         # STEP 1: Field presence & type
         if not actor or not actor.strip():
@@ -853,7 +861,7 @@ class IncidentLifecycleManager:
             )
 
         # State check before execution: cannot execute on RESOLVED or REJECTED plan
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in TERMINAL_STATUSES:
             raise DomainError(
                 ErrorCode.INVALID_STATE_TRANSITION,
                 "Cannot execute action on a RESOLVED incident",
@@ -872,7 +880,7 @@ class IncidentLifecycleManager:
             incident=inc,
             action=action,
             actor=actor,
-            now_iso=self._clock.now_iso(),
+            now_iso=reference_now_iso or self._clock.now_iso(),
             safety_config=self._safety_config,
             agent_config=self._agent_config,
             changes=changes,
@@ -1036,7 +1044,7 @@ class IncidentLifecycleManager:
         if not actor or not actor.strip():
             raise DomainError(ErrorCode.VALIDATION_ERROR, "actor is required", detail="Provide actor.")
         inc = self._get_incident_or_404(incident_id)
-        if inc.status == IncidentStatus.RESOLVED:
+        if inc.status in TERMINAL_STATUSES:
             raise DomainError(
                 ErrorCode.INVALID_STATE_TRANSITION,
                 "Incident is already RESOLVED",
@@ -1109,6 +1117,35 @@ class IncidentLifecycleManager:
         )
         self._store.save_incident(inc)
         return ver
+
+    # -- Human-Only Dismissal (no remediation; history kept) -----------------
+
+    def dismiss_incident(self, incident_id: str, actor: str, reason: str, is_human: bool = True) -> Incident:
+        """End an incident without remediation (false alarm, duplicate, test). Human only.
+
+        Nothing is deleted: the incident, its plans, trajectory and audit events stay in the
+        store and the event history; it simply leaves the active views.
+        """
+        if not is_human:
+            raise DomainError(ErrorCode.UNAUTHORIZED, "Only a human operator can dismiss an incident.")
+        if not reason or not reason.strip():
+            raise DomainError(ErrorCode.VALIDATION_ERROR, "A reason is required to dismiss an incident.")
+        inc = self._get_incident_or_404(incident_id)
+        validate_transition(inc.status, IncidentStatus.DISMISSED)
+        prior = inc.status
+        inc.status = IncidentStatus.DISMISSED
+        inc.closed_by = actor
+        inc.closed_at = self._clock.now_iso()
+        inc.closure_summary = f"Dismissed: {reason.strip()}"
+        self.record_audit(
+            inc,
+            AuditEventType.INCIDENT_DISMISSED,
+            actor,
+            f"Incident dismissed by {actor}: {reason.strip()}",
+            details={"prior_status": prior.value, "reason": reason.strip()},
+        )
+        self._store.save_incident(inc)
+        return inc
 
     # -- Human-Only Closure (Refuses Without Verification) -------------------
 

@@ -16,6 +16,8 @@
   import type { IncidentDetail, RecoveryAction } from '../lib/types';
   import { formatBST, RECOVERY_LADDER } from '../lib/format';
   import ProvenanceBadge from './ProvenanceBadge.svelte';
+  import GitOpsPanel from './GitOpsPanel.svelte';
+  import AgentWorkFeed from './AgentWorkFeed.svelte';
 
   interface Props {
     incident: IncidentDetail;
@@ -35,6 +37,7 @@
     onVerify: (causeRemoved: boolean, symptomResolved: boolean, notes: string) => Promise<void>;
     onMeasureVerify?: () => Promise<void>;
     onCloseIncident: (summary: string) => Promise<void>;
+    onDismissIncident?: (reason: string) => Promise<void>;
     busy: boolean;
   }
 
@@ -47,6 +50,7 @@
     onVerify,
     onMeasureVerify,
     onCloseIncident,
+    onDismissIncident,
     busy,
   }: Props = $props();
 
@@ -113,7 +117,9 @@
       incident.status === 'RESOLVED'
   );
   const isVerified = $derived(Boolean(incident.verification?.verified) || incident.status === 'RESOLVED');
-  const isClosed = $derived(incident.status === 'RESOLVED');
+  const isClosed = $derived(incident.status === 'RESOLVED' || incident.status === 'DISMISSED');
+  const hasCounterTelemetry = $derived(incident.has_counter_telemetry !== false);
+  let dismissReason = $state('');
 
   const currentStep = $derived.by((): number => {
     if (!plan) return 1;
@@ -504,6 +510,10 @@
       </section>
     {/if}
 
+    <!-- GitOps PR status and human merge (role + approval code enforced by the server) -->
+    <AgentWorkFeed incidentId={incident.id} {busy} />
+    <GitOpsPanel incidentId={incident.id} canMerge={true} />
+
     <!-- Step 5 & 6: Verification & Human-Only Closure -->
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
       <section
@@ -522,7 +532,7 @@
           <h3 class="font-display text-sm font-bold text-stone-100">5. Recovery Verification</h3>
         </div>
         <div class="space-y-2.5 text-xs">
-          {#if onMeasureVerify}
+          {#if onMeasureVerify && hasCounterTelemetry}
             <button
               type="button"
               disabled={busy || !isExecuted || isClosed}
@@ -539,6 +549,10 @@
               </p>
             {/if}
             <p class="text-[11px] text-stone-400">Or record the operator's own judgement:</p>
+          {:else if onMeasureVerify}
+            <p class="rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+              Recorded 5-min snapshot (no post-fix counter telemetry). Tick <span class="font-mono">cause_removed</span> and <span class="font-mono">symptom_resolved</span> below to record operator-asserted verification.
+            </p>
           {/if}
           <label class="flex cursor-pointer items-center gap-2 text-stone-200">
             <input type="checkbox" bind:checked={causeRemoved} disabled={!isExecuted || isClosed} class="h-4 w-4 accent-emerald-400" />
@@ -623,6 +637,34 @@
         >
           {isClosed ? 'Incident Closed' : 'Close Incident (Human-Only)'}
         </button>
+        {#if onDismissIncident && !isClosed}
+          <div class="mt-4 space-y-2 border-t border-white/10 pt-3">
+            <p class="text-xs text-stone-400">
+              Not a real incident? Dismiss it without remediation (false alarm, duplicate, test). It leaves the active
+              list; its history stays in the audit trail.
+            </p>
+            <label class="sr-only" for="dismiss-reason">Reason for dismissing</label>
+            <input
+              id="dismiss-reason"
+              type="text"
+              bind:value={dismissReason}
+              disabled={busy}
+              placeholder="Reason (required), e.g. duplicate of a test run"
+              class="w-full rounded-xl border border-white/10 bg-[#060908] px-3 py-2 text-xs text-stone-100 outline-none focus:border-amber-400 disabled:opacity-50"
+            />
+            <button
+              type="button"
+              disabled={busy || dismissReason.trim().length < 3}
+              onclick={() => onDismissIncident?.(dismissReason.trim())}
+              class="w-full rounded-xl border border-amber-400/45 bg-amber-400/10 px-3 py-2 text-xs font-bold text-amber-200 transition-colors duration-200 hover:bg-amber-400/20 disabled:opacity-40"
+            >
+              Dismiss incident (Human-Only)
+            </button>
+          </div>
+        {/if}
+        {#if incident.status === 'DISMISSED'}
+          <p class="mt-3 text-xs text-amber-200">This incident was dismissed by a human. Its history is kept.</p>
+        {/if}
       </section>
     </div>
   {/if}

@@ -47,6 +47,9 @@ def test_part2_scenarios_i_through_q_end_to_end(tmp_path: Path, scenario_id: str
         assert inc["attribution"]["mechanism"] == "mesh_connection_pool_overflow"
         assert inc["attribution"]["object_kind"] == "DestinationRule"
         assert len(inc["attribution"]["ruled_out"]) >= 1
+        kinds = [c["object_kind"] for c in inc["attribution"]["candidates"]]
+        assert len(kinds) >= 2 and kinds[0] == "DestinationRule" and "Application" in kinds[1:]
+        assert not any(r.endswith("()") or "()" in r for r in inc["attribution"]["ruled_out"])
     elif scenario_id == "J":
         # 3h-old pool limit cut binds at peak; innocent recent commit ruled out
         assert inc["attribution"]["object_kind"] == "DestinationRule"
