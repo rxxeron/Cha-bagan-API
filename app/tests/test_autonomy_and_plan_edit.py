@@ -158,3 +158,22 @@ def test_timeout_never_escalates_an_approved_plan_and_approval_clears_escalation
     pid = inc["plans"][-1]["id"]
     assert client.post(f"/incidents/{waiting['id']}/approvals", json={"decision": "approve", "plan_id": pid, "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
     assert client.get(f"/incidents/{waiting['id']}").json()["status"] == "AWAITING_APPROVAL"
+
+
+def test_replay_is_refused_when_a_later_change_undid_the_fix(tmp_path: Path) -> None:
+    """A fix that landed once but was undone by a newer commit must not be reported as done again."""
+    client, container = _make_client(tmp_path)
+    inc = client.post("/scenarios/A/run", params={"dataset": "corrected"}, headers=SRE_HEADERS).json()["incident"]
+    plan = inc["plans"][-1]
+    act = plan["actions"][0]
+    body = {"plan_id": plan["id"], "action_id": act["id"], "idempotency_key": act["idempotency_key"]}
+    assert client.post(f"/incidents/{inc['id']}/approvals", json={"decision": "approve", "plan_id": plan["id"], "reason": "ok"}, headers=SRE_HEADERS).status_code == 200
+    assert client.post(f"/incidents/{inc['id']}/actions", json=body, headers=SRE_HEADERS).status_code in (200, 201, 202)
+
+    container.remediation.still_applied = lambda action: True
+    assert client.post(f"/incidents/{inc['id']}/actions", json=body, headers=SRE_HEADERS).json().get("replayed") is True
+
+    container.remediation.still_applied = lambda action: False
+    refused = client.post(f"/incidents/{inc['id']}/actions", json=body, headers=SRE_HEADERS)
+    assert refused.status_code == 409, refused.text
+    assert "undid" in refused.text and "diagnosis" in refused.text.lower()

@@ -852,6 +852,25 @@ class IncidentLifecycleManager:
         # STEP 3: Idempotency replay check (HTTP 200, side effect NOT applied twice!)
         if idempotency_key in inc.executed_idempotency_keys and not dry_run:
             prior = inc.executed_idempotency_keys[idempotency_key]
+            still_applied = getattr(self._remediation, "still_applied", None)
+            if prior.get("succeeded", True) and callable(still_applied) and still_applied(action) is False:
+                # The fix did land once, but a later change undid it: replaying "done" would be a lie.
+                self.record_audit(
+                    inc,
+                    AuditEventType.ACTION_REPLAYED,
+                    actor,
+                    f"Replay refused for {action.id}: its fix ({prior.get('pr_url') or 'earlier change'}) was undone "
+                    "by a later change. Re-run diagnosis to target the new commit.",
+                    entity_id=action.id,
+                    details={"idempotency_key": idempotency_key, "regressed": True},
+                )
+                self._store.save_incident(inc)
+                raise DomainError(
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    "This fix was already applied once, but a later change undid it",
+                    detail="Re-run diagnosis (2 · Diagnose) so the plan targets the newest commit, then approve the new plan.",
+                    context={"idempotency_key": idempotency_key, "prior_pr": prior.get("pr_url")},
+                )
             action.replayed_count += 1
             if prior.get("succeeded", True) and not action.executed:
                 # Same side effect already happened under an earlier plan: this plan is done too.

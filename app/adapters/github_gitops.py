@@ -237,6 +237,22 @@ class GitHubPullRequestRemediationAdapter:
         kind, name = target.split("/", 1)
         return kind, name
 
+    def still_applied(self, action: RecoveryAction) -> Optional[bool]:
+        """Is this action's fix still what the manifest says on the base branch? None if unknown."""
+        split = self._split_target(action.target)
+        field = str(action.parameters.get("field", ""))
+        want = str(action.parameters.get("to_value", ""))
+        if not split or not field or not want or not os.environ.get("GITHUB_TOKEN"):
+            return None
+        try:
+            resp = self._call("GET", f"/repos/{self.repo}/contents/{self.manifest_path}", params={"ref": self.base_branch})
+            resp.raise_for_status()
+            text = base64.b64decode(resp.json()["content"]).decode("utf-8")
+            _, current = patch_yaml_field(text, split[0], split[1], field, want)
+        except (httpx.HTTPError, KeyError, ValueError, YamlPatchError, RuntimeError):
+            return None
+        return current == want
+
     def _existing_pr(self, branch: str) -> Optional[Dict[str, Any]]:
         owner = self.repo.split("/")[0]
         resp = self._call("GET", f"/repos/{self.repo}/pulls", params={"head": f"{owner}:{branch}", "state": "all"})
