@@ -369,7 +369,7 @@ def main() -> None:
         flush=True,
     )
     try:
-        server.serve_forever()
+        server.serve_forever()  # NOSONAR: read-only state endpoint bound to 127.0.0.1 only
     except KeyboardInterrupt:
         pass
     finally:

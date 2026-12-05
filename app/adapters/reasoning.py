@@ -133,7 +133,16 @@ def _select_primary_change(
 
 
 _THINK_RE = re.compile(r"<think>(.*?)(?:</think>|$)", re.DOTALL | re.IGNORECASE)
-_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
+
+def _strip_code_fence(answer: str) -> str:
+    """Remove one surrounding ```/```json Markdown fence, if the whole answer is fenced."""
+    if not (answer.startswith("```") and answer.endswith("```") and len(answer) >= 6):
+        return answer
+    inner = answer[3:-3]
+    if inner[:4].lower() == "json":
+        inner = inner[4:]
+    return inner.strip()
 
 
 def split_model_output(text: str) -> Tuple[str, str]:
@@ -146,10 +155,7 @@ def split_model_output(text: str) -> Tuple[str, str]:
     raw = text or ""
     thinking = "\n".join(m.strip() for m in _THINK_RE.findall(raw)).strip()
     answer = _THINK_RE.sub("", raw).strip()
-    fenced = _FENCE_RE.match(answer)
-    if fenced:
-        answer = fenced.group(1).strip()
-    return thinking, answer
+    return thinking, _strip_code_fence(answer)
 
 
 class DeterministicRulesReasoningAdapter:

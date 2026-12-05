@@ -20,8 +20,18 @@ from __future__ import annotations
 
 import asyncio
 import os
-import random
 import secrets
+
+_RNG = secrets.SystemRandom()
+_BACKGROUND_TASKS: set = set()
+
+
+def _spawn(coro) -> "asyncio.Task":
+    """Start a fire-and-forget task and keep a strong reference until it finishes."""
+    task = asyncio.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    return task
 import time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -193,7 +203,7 @@ class ServiceRuntime:
         c_err = sum(1 for x in recent if x[2])
         return round(100.0 * c_err / len(recent), 2)
 
-    async def start(self) -> None:
+    def start(self) -> None:
         self.emitter.start()
         self.client = httpx.AsyncClient(timeout=12.0)
         if self.role == "gateway-edge":
@@ -247,7 +257,7 @@ rt = ServiceRuntime(SERVICE_ROLE)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    await rt.start()
+    rt.start()
     try:
         yield
     finally:
@@ -350,7 +360,7 @@ async def kyc_verify(request: Request) -> JSONResponse:
                 cache[sender] = (profile, time.time() + 30.0)
             except Exception:
                 pass
-    ms = max(3.0, random.gauss(rt.latency_ms, 2.0))
+    ms = max(3.0, _RNG.gauss(rt.latency_ms, 2.0))
     await asyncio.sleep(ms / 1000.0)
     elapsed = (time.perf_counter() - t0) * 1000.0
     rt.record(elapsed, False)
@@ -480,7 +490,7 @@ async def ledger_transfer(request: Request) -> JSONResponse:
             content={"error": "canary_pod_null_pointer_exception", "response_flags": "UPE", "service": rt.role},
         )
 
-    hold_ms = max(6.0, random.gauss(rt.latency_ms, 4.0))
+    hold_ms = max(6.0, _RNG.gauss(rt.latency_ms, 4.0))
     await asyncio.sleep(hold_ms / 1000.0)
     if not body.get("synthetic", False):
         tx_id = str(body.get("tx_id") or f"KLP-{secrets.token_hex(4).upper()}")
@@ -636,7 +646,7 @@ async def payments_api_pay(req: PaymentRequest, request: Request) -> JSONRespons
     amount_bdt = round(req.amount * rate, 2)
 
     # Route to ledger-canary vs ledger-service
-    is_canary = random.random() < (rt.canary_weight_pct / 100.0)
+    is_canary = _RNG.random() < (rt.canary_weight_pct / 100.0)
     target_svc = "ledger-canary" if is_canary else "ledger-service"
     status_code = 200
     response_flags = "-"
@@ -716,7 +726,7 @@ async def payments_api_pay(req: PaymentRequest, request: Request) -> JSONRespons
 
     if status_code == 200:
         # Fire-and-forget async settlement call over HTTP (off critical checkout path)
-        asyncio.create_task(
+        _spawn(
             rt.client.post(
                 f"{SERVICE_URLS['settlement-service']}/settlement/enqueue",
                 json={"tx_id": tx_id, "merchant": req.merchant, "amount_bdt": amount_bdt, "synthetic": req.synthetic},
@@ -951,7 +961,7 @@ async def gateway_chaos_pool() -> Dict[str, Any]:
         # Real bad deploy: PR -> required checks -> merge; the GitOps controller syncs it.
         if not gitops_deploy.STATE.active:
             rt.traffic_rps = 12
-            asyncio.create_task(gitops_deploy.run_bad_deploy(2))
+            _spawn(gitops_deploy.run_bad_deploy(2))
         return gitops_deploy.STATE.snapshot()
     rt.traffic_rps = 12
     r = await rt.client.post(

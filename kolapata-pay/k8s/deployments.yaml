@@ -15,9 +15,13 @@ spec:
     metadata:
       labels: { app: gateway-edge, tier: edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: gateway-edge
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9100"]
           ports: [{ containerPort: 9100 }]
           env:
@@ -55,9 +59,13 @@ spec:
     metadata:
       labels: { app: payments-api, tier: edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: payments-api
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9101"]
           ports: [{ containerPort: 9101 }]
           env:
@@ -89,9 +97,13 @@ spec:
     metadata:
       labels: { app: ledger-service, version: stable, tier: edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: ledger-service
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9102"]
           ports: [{ containerPort: 9102 }]
           env:
@@ -120,9 +132,13 @@ spec:
     metadata:
       labels: { app: ledger-canary, version: canary, tier: canary }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: ledger-canary
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9105"]
           ports: [{ containerPort: 9105 }]
           env: [{ name: SERVICE_ROLE, value: ledger-canary }]
@@ -147,9 +163,13 @@ spec:
     metadata:
       labels: { app: kyc-service, tier: edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: kyc-service
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9103"]
           ports: [{ containerPort: 9103 }]
           env: [{ name: SERVICE_ROLE, value: kyc-service }]
@@ -174,9 +194,13 @@ spec:
     metadata:
       labels: { app: fx-rates-service, tier: edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: fx-rates-service
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9104"]
           ports: [{ containerPort: 9104 }]
           env:
@@ -203,9 +227,13 @@ spec:
     metadata:
       labels: { app: fx-rates-cache, tier: off-edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: fx-rates-cache
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9106"]
           ports: [{ containerPort: 9106 }]
           env: [{ name: SERVICE_ROLE, value: fx-rates-cache }]
@@ -230,9 +258,13 @@ spec:
     metadata:
       labels: { app: settlement-service, tier: off-edge }
     spec:
+      automountServiceAccountToken: false
       containers:
         - name: settlement-service
           image: ghcr.io/rxxeron/kolapata-pay:latest
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { memory: 256Mi, ephemeral-storage: 256Mi }
           command: ["uvicorn", "kolapata_pay.services:app", "--host", "0.0.0.0", "--port", "9107"]
           ports: [{ containerPort: 9107 }]
           env: [{ name: SERVICE_ROLE, value: settlement-service }]

@@ -32,7 +32,7 @@ BASE = os.environ.get("GITOPS_BRANCH", "main")
 TIMEOUT_S = float(os.environ.get("BAD_DEPLOY_TIMEOUT_S", "600"))
 POLL_S = 10.0
 
-_POOL_LINE = re.compile(r"^(\s*maxConnections:\s*)(\d+)(.*)$", re.MULTILINE)
+_POOL_LINE = re.compile(r"^([ \t]*maxConnections:[ \t]*)(\d+)([^\n]*)$", re.MULTILINE)
 
 
 def enabled() -> bool:
